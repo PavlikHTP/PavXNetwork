@@ -1,0 +1,152 @@
+#if UNITY_EDITOR
+using UnityEditor;
+using UnityEngine;
+using LiteNetLib;
+using System.Collections.Generic;
+
+public static class PavXComponentManager
+{
+    public static UndoPropertyModification[] OnUndoRedoPerformed(UndoPropertyModification[] modifications)
+{
+    if (!PavXNetworkCore.Ready || 
+        PavXNetworkCore.IsInternalHierarchyChange || PavXNetworkCore.IsApplyingRemoteChange) 
+        return modifications;
+
+    HashSet<GameObject> objectsToSync = new HashSet<GameObject>();
+    HashSet<GameObject> statesToSync = new HashSet<GameObject>();
+
+    foreach (UndoPropertyModification mod in modifications)
+    {
+        Object target = mod.currentValue.target;
+        if (target == null) continue;
+
+        if (target is GameObject go)
+        {
+            if (go.scene!=PavXRecovery.Live || go.name.StartsWith(PavXTags.RemoteCameraPrefix)) continue;
+            statesToSync.Add(go);
+        }
+        else if (target is Transform t)
+        {
+            if(t.gameObject.scene==PavXRecovery.Live) objectsToSync.Add(t.gameObject);
+        }
+        else if (target is Component comp && !(comp is PavXIdentity))
+        {
+            if (comp.gameObject.scene!=PavXRecovery.Live) continue;
+            var so = new SerializedObject(comp);
+            var field = so.FindProperty(mod.currentValue.propertyPath);
+            if (!PavXGuard.Field(field)) continue;
+            var value = GetValueAsString(field);
+            if (value == null) continue;
+            PavXNetworkCore.SendMessage(new ComponentUpdateMessage {
+                ObjectId = GlobalIdManager.GetId(comp.gameObject, PavXNetworkCore.LocalUser.Nick),
+                ComponentType = comp.GetType().AssemblyQualifiedName, Slot = SlotOf(comp),
+                PropertyPath = mod.currentValue.propertyPath,
+                Value = value
+            });
+        }
+    }
+
+    foreach (var obj in objectsToSync) PavXHierarchyManager.SyncObjectState(obj);
+    foreach (var obj in statesToSync) PavXHierarchyManager.SyncObjectState(obj);
+    
+    return modifications;
+}
+
+private static int SlotOf(Component comp) =>
+        System.Array.IndexOf(comp.gameObject.GetComponents(comp.GetType()), comp);
+
+    public static void SyncAllComponents(GameObject go, LiteNetLib.NetPeer targetPeer = null, bool structureOnly = false, bool valuesOnly = false)
+{
+    string objId = GlobalIdManager.GetId(go, PavXNetworkCore.LocalUser.Nick);
+    foreach (Component comp in go.GetComponents<Component>())
+    {
+        if (comp == null || comp is Transform || comp is PavXIdentity) continue;
+        var add = new ComponentActionMessage
+            {
+                ObjectId = objId, ComponentType = comp.GetType().AssemblyQualifiedName,
+                Slot = SlotOf(comp), Action = ComponentActionMessage.ComponentAction.Add
+            };
+            if (!valuesOnly)
+            {
+                if (targetPeer != null) PavXNetworkCore.SendToPeer(targetPeer, add);
+                else PavXNetworkCore.SendMessage(add);
+            }
+            if (structureOnly) continue;
+
+            SerializedObject so = new SerializedObject(comp);
+        so.Update(); 
+        SerializedProperty prop = so.GetIterator();
+        while (prop.NextVisible(true))
+        {
+            if (!PavXGuard.Field(prop)) continue;
+                string val = GetValueAsString(prop);
+            if (val != null)
+            {
+                var msg = new ComponentUpdateMessage {
+                    ObjectId = objId,
+                    ComponentType = comp.GetType().AssemblyQualifiedName, Slot = SlotOf(comp),
+                    PropertyPath = prop.propertyPath,
+                    Value = val
+                };
+                if (targetPeer != null) PavXNetworkCore.SendToPeer(targetPeer, msg);
+                else PavXNetworkCore.SendMessage(msg);
+            }
+        }
+    }
+}
+
+    public static void OnComponentAdded(Component comp)
+    {
+        if (PavXNetworkCore.IsInternalHierarchyChange || PavXNetworkCore.IsApplyingRemoteChange || 
+            comp == null || comp is PavXIdentity || comp is Transform || !PavXNetworkCore.Ready) return;
+            
+        GameObject go = comp.gameObject;
+        if (go.name.StartsWith(PavXTags.RemoteCameraPrefix)) return;
+        
+        string id = GlobalIdManager.GetId(go, PavXNetworkCore.LocalUser.Nick);
+        PavXNetworkCore.SendMessage(new ComponentActionMessage {
+            ObjectId = id,
+            ComponentType = comp.GetType().AssemblyQualifiedName, Slot = SlotOf(comp),
+            Action = ComponentActionMessage.ComponentAction.Add
+        });
+    }
+    public static string GetValueAsString(SerializedProperty p)
+    {
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        switch (p.propertyType)
+        {
+            case SerializedPropertyType.Integer: return p.longValue.ToString(inv);
+            case SerializedPropertyType.ArraySize:
+            case SerializedPropertyType.Character:
+            case SerializedPropertyType.LayerMask:
+            case SerializedPropertyType.Enum: return p.intValue.ToString(inv);
+            case SerializedPropertyType.Float: return p.doubleValue.ToString("R", inv);
+            case SerializedPropertyType.Boolean: return p.boolValue ? "1" : "0";
+            case SerializedPropertyType.String: return p.stringValue ?? "";
+            case SerializedPropertyType.Hash128: return p.hash128Value.ToString();
+            case SerializedPropertyType.ObjectReference:
+                var obj = p.objectReferenceValue;
+                if (!obj) return p.objectReferenceInstanceIDValue == 0 ? "" : null;
+                if (EditorUtility.IsPersistent(obj)) return GlobalObjectId.GetGlobalObjectIdSlow(obj).ToString();
+                if (obj is GameObject go && go.scene.IsValid()) return "go:" + GlobalIdManager.GetId(go, PavXNetworkCore.LocalUser.Nick);
+                if (obj is Component c && c.gameObject.scene.IsValid())
+                    return "comp:" + GlobalIdManager.GetId(c.gameObject, PavXNetworkCore.LocalUser.Nick) + "|" + SlotOf(c) + "|" + c.GetType().AssemblyQualifiedName;
+                return null;
+            case SerializedPropertyType.Color: return PavXPropertyMapper.Pack(p.colorValue);
+            case SerializedPropertyType.AnimationCurve: return PavXPropertyMapper.Pack(p.animationCurveValue);
+            case SerializedPropertyType.Gradient: return PavXPropertyMapper.ReadGradient(p);
+            case SerializedPropertyType.Vector2: return PavXPropertyMapper.Pack(p.vector2Value);
+            case SerializedPropertyType.Vector3: return PavXPropertyMapper.Pack(p.vector3Value);
+            case SerializedPropertyType.Vector4: return PavXPropertyMapper.Pack(p.vector4Value);
+            case SerializedPropertyType.Quaternion: return PavXPropertyMapper.Pack(p.quaternionValue);
+            case SerializedPropertyType.Rect: return PavXPropertyMapper.Pack(p.rectValue);
+            case SerializedPropertyType.Bounds: return PavXPropertyMapper.Pack(p.boundsValue);
+            case SerializedPropertyType.Vector2Int: return PavXPropertyMapper.Pack(p.vector2IntValue);
+            case SerializedPropertyType.Vector3Int: return PavXPropertyMapper.Pack(p.vector3IntValue);
+            case SerializedPropertyType.RectInt: return PavXPropertyMapper.Pack(p.rectIntValue);
+            case SerializedPropertyType.BoundsInt: return PavXPropertyMapper.Pack(p.boundsIntValue);
+            default: return null;
+        }
+    }
+}
+#endif

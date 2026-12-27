@@ -1,0 +1,52 @@
+# Unity projects, caches and generated builds
+/[Ll]ibrary/
+/[Tt]emp/
+/[Oo]bj/
+/[Bb]uild*/
+/[Ll]ogs/
+/UserSettings/
+/MemoryCaptures/
+/Recordings/
+/Assets/
+/Packages/
+/ProjectSettings/
+/PavXBackups/
+/PavXShared/
+**/bin/
+**/obj/
+*.unitypackage
+*.tgz
+*.zip
+*.rar
+*.log
+*.pdb
+*.mdb
+*.dll
+!/Editor/ThirdParty/LiteNetLib.dll
+
+# IDE / machine-local state
+.vs/
+.idea/
+.vscode/
+*.csproj
+*.sln
+*.slnx
+*.user
+*.suo
+*.DotSettings.user
+.DS_Store
+Thumbs.db
+*.tmp
+*.bak
+
+# Local profiles and credentials
+.env
+.env.*
+*.pem
+*.pfx
+*.key
+*.keystore
+*.jks
+*.local.json
+/Configs/
+# Keep Unity .meta files under version control.

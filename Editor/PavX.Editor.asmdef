@@ -1,0 +1,13 @@
+{
+  "name": "PavX.Editor",
+  "references": [
+    "PavX.Runtime"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "overrideReferences": true,
+  "precompiledReferences": [
+    "LiteNetLib.dll"
+  ]
+}

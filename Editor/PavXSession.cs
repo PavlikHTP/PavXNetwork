@@ -1,0 +1,199 @@
+#if UNITY_EDITOR
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using LiteNetLib;
+using LiteNetLib.Utils;
+using UnityEditor;
+using UnityEngine;
+using Core = PavXNetworkCore;
+
+public class PavXLoaded : INetSerializable
+{
+    public int Count {get;set;}
+    public void Serialize(NetDataWriter w) => w.Put(Count);
+    public void Deserialize(NetDataReader r) => Count = r.GetInt();
+}
+
+public class PavXStructure : INetSerializable
+{
+    public string Id {get;set;}
+    public string[] Types {get;set;}
+    public void Serialize(NetDataWriter w) { w.Put(Id); w.PutArray(Types); }
+    public void Deserialize(NetDataReader r) { Id=r.GetString(); Types=r.GetStringArray(); }
+}
+
+public static class PavXSession
+{
+    // Host uses -1. Only the server changes ownership.
+    static readonly Dictionary<string,int> owners = new Dictionary<string,int>();
+    static readonly Dictionary<int,List<Entry>> entries = new Dictionary<int,List<Entry>>();
+    public static bool Loaded;
+
+    struct Entry
+    {
+        public int instance;
+        public Type type;
+        public int slot;
+    }
+
+    public static void Forget(string id)
+    {
+        if (Core.IsServer && owners.Remove(id)) Publish();
+    }
+
+    static Component[] Components(GameObject go) => go.GetComponents<Component>()
+        .Where(c => c && !(c is Transform) && !(c is PavXIdentity)).ToArray();
+
+    public static void SendStructure(GameObject go,NetPeer peer)
+    {
+        Core.SendToPeer(peer,new PavXStructure {
+            Id=GlobalIdManager.GetId(go,Core.LocalUser.Nick),
+            Types=Components(go).Select(c=>c.GetType().AssemblyQualifiedName).ToArray()
+        });
+    }
+
+    public static void Trim(GameObject go,string[] types)
+    {
+        var wanted=types.GroupBy(t=>t).ToDictionary(g=>g.Key,g=>g.Count());
+        var extras=new List<Component>();
+        foreach(var c in Components(go))
+        {
+            var name=c.GetType().AssemblyQualifiedName;
+            if(wanted.TryGetValue(name,out var count) && count>0) wanted[name]=count-1;
+            else extras.Add(c);
+        }
+        extras.Reverse();
+        foreach(var c in extras) if(c && (!(c is MonoBehaviour) || PavXGuard.AllowScripts)) UnityEngine.Object.DestroyImmediate(c);
+    }
+
+    public static void Correct(NetPeer peer,object message)
+    {
+        string id = message switch {
+            ComponentActionMessage a => a.ObjectId, ComponentUpdateMessage u => u.ObjectId,
+            TransformMessage t => t.Id, ObjectStateMessage s => s.Id,
+            HierarchyMoveObjectMessage h => h.ObjId, _ => null
+        };
+        var go=GlobalIdManager.GetObject(id);
+        if (!go) return;
+        var tr=go.transform;
+        Core.SendToPeer(peer,new HierarchyMoveObjectMessage { ObjId=id, ParentId=tr.parent ?
+            GlobalIdManager.GetId(tr.parent.gameObject,Core.LocalUser.Nick) : "", SiblingIndex=tr.GetSiblingIndex() });
+        Core.SendToPeer(peer,new TransformMessage { Id=id,PX=tr.position.x,PY=tr.position.y,PZ=tr.position.z,
+            RX=tr.rotation.x,RY=tr.rotation.y,RZ=tr.rotation.z,RW=tr.rotation.w,
+            SX=tr.localScale.x,SY=tr.localScale.y,SZ=tr.localScale.z });
+        Core.SendToPeer(peer,new ObjectStateMessage { Id=id,Name=go.name,Tag=go.tag,Layer=go.layer,
+            IsActive=go.activeSelf,StaticFlags=(int)GameObjectUtility.GetStaticEditorFlags(go) });
+        if (message is ComponentActionMessage || message is ComponentUpdateMessage)
+        {
+            SendStructure(go,peer);
+            PavXComponentManager.SyncAllComponents(go,peer);
+        }
+    }
+
+    public static void Reset()
+    {
+        owners.Clear();
+        entries.Clear();
+        Loaded = false;
+    }
+
+    public static void Select(int actor, string[] ids)
+    {
+        if (!Core.IsServer) return;
+        foreach (var id in owners.Where(x => x.Value == actor || !GlobalIdManager.GetObject(x.Key)).Select(x => x.Key).ToArray())
+            owners.Remove(id);
+        foreach (var id in ids ?? Array.Empty<string>())
+            if (GlobalIdManager.GetObject(id) && !owners.ContainsKey(id)) owners.Add(id,actor);
+        if (actor >= 0)
+            PavXSelectionHandler.UpdateRemoteSelection(actor, owners.Where(x => x.Value == actor).Select(x => x.Key).ToArray());
+        Publish();
+    }
+
+    public static void Publish()
+    {
+        foreach (var id in Core.Peers.Keys)
+        {
+            var peer = Core.Manager.GetPeerById(id) as NetPeer;
+            if (peer != null) Core.SendToPeer(peer, new SelectionMessage {
+                GlobalIds = owners.Where(x => x.Value != id).Select(x => x.Key).ToArray()
+            });
+        }
+    }
+
+    public static bool Allow(int actor, string id, bool subtree = false)
+    {
+        if (!Core.IsServer || string.IsNullOrEmpty(id)) return true;
+        if (owners.TryGetValue(id,out var owner) && owner != actor) return false;
+        if (!subtree) return true;
+        var root = GlobalIdManager.GetObject(id);
+        if (!root) return true;
+        foreach (var pair in owners)
+        {
+            var child = GlobalIdManager.GetObject(pair.Key);
+            if (pair.Value != actor && child && child.transform.IsChildOf(root.transform)) return false;
+        }
+        return true;
+    }
+
+    public static bool AllowMessage(int actor, object msg)
+    {
+        switch (msg)
+        {
+            case ComponentActionMessage a: return Allow(actor,a.ObjectId);
+            case ComponentUpdateMessage u: return Allow(actor,u.ObjectId);
+            case TransformMessage t: return Allow(actor,t.Id);
+            case ObjectStateMessage s: return Allow(actor,s.Id);
+            case ObjectDestroyMessage d: return Allow(actor,d.GlobalId,true);
+            case ObjectSpawnMessage p: return Allow(actor,p.ParentId);
+            case HierarchyMoveObjectMessage h: return Allow(actor,h.ObjId,true) && Allow(actor,h.ParentId);
+            default: return true;
+        }
+    }
+
+    public static void Remember(GameObject go, bool notify = false)
+    {
+        if (!go || !GlobalIdManager.IsRegistered(go)) return;
+        var key = go.GetInstanceID();
+        var next = new List<Entry>();
+        var counts = new Dictionary<Type,int>();
+        foreach (var c in go.GetComponents<Component>())
+        {
+            if (!c || c is Transform || c is PavXIdentity) continue;
+            var type = c.GetType();
+            counts.TryGetValue(type,out int n);
+            next.Add(new Entry{instance=c.GetInstanceID(),type=type,slot=n});
+            counts[type] = n+1;
+        }
+        entries.TryGetValue(key,out var old);
+        entries[key] = next;
+        if (!notify || old == null) return;
+        var id = GlobalIdManager.GetId(go,Core.LocalUser.Nick);
+        var remaining = new HashSet<int>(next.Select(e=>e.instance));
+        // Remove high slots first so earlier indices stay valid.
+        for(int i=old.Count-1;i>=0;i--)
+        {
+            var e=old[i];
+            if (remaining.Contains(e.instance)) continue;
+            Core.SendMessage(new ComponentActionMessage {
+                ObjectId=id, ComponentType=e.type.AssemblyQualifiedName, Slot=e.slot,
+                Action=ComponentActionMessage.ComponentAction.Remove
+            });
+        }
+        var previous = new HashSet<int>(old.Select(e=>e.instance));
+        if (next.Any(e=>!previous.Contains(e.instance)))
+            PavXComponentManager.SyncAllComponents(go);
+    }
+
+    public static void Changed(ref ObjectChangeEventStream stream)
+    {
+        if (!Core.Ready || Core.IsApplyingRemoteChange || Core.IsInternalHierarchyChange) return;
+        for (int i=0;i<stream.length;i++)
+        {
+            if (stream.GetEventType(i)!=ObjectChangeKind.ChangeGameObjectStructure) continue;
+            stream.GetChangeGameObjectStructureEvent(i,out var change);
+            Remember(EditorUtility.InstanceIDToObject(change.instanceId) as GameObject,true);
+        }
+    }
+}
+#endif

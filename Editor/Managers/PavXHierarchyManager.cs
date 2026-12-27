@@ -1,0 +1,276 @@
+#if UNITY_EDITOR
+using UnityEditor;
+using UnityEngine;
+using System.Collections.Generic;
+
+public static class PavXHierarchyManager
+{
+    private static HashSet<string> _knownHierarchyIds = new HashSet<string>();
+    private static Dictionary<string, (string parentId, int index)> _hierarchyStateCache = new Dictionary<string, (string, int)>();
+    public static int Count => _knownHierarchyIds.Count;
+    static readonly HashSet<int> dirty = new HashSet<int>();
+    static readonly Dictionary<int,string> reverse = new Dictionary<int,string>();
+    static bool queued;
+    public static GameObject[] SceneObjects()
+    {
+        var scene=PavXRecovery.Live;
+        var list=new List<GameObject>();
+        if(!scene.IsValid()||!scene.isLoaded)return list.ToArray();
+        foreach(var root in scene.GetRootGameObjects())
+            foreach(var t in root.GetComponentsInChildren<Transform>(true))
+                if(Eligible(t.gameObject))list.Add(t.gameObject);
+        return list.ToArray();
+    }
+    static bool Eligible(GameObject go) => go && go.scene==PavXRecovery.Live &&
+        go.hideFlags==HideFlags.None && !go.name.StartsWith(PavXTags.RemoteCameraPrefix);
+
+    public static void Track(ref ObjectChangeEventStream stream)
+    {
+        if(!PavXNetworkCore.Ready)return;
+        for(int i=0;i<stream.length;i++)
+        {
+            switch(stream.GetEventType(i))
+            {
+                case ObjectChangeKind.CreateGameObjectHierarchy:
+                    stream.GetCreateGameObjectHierarchyEvent(i,out var add);
+                    dirty.Add(add.instanceId);break;
+                case ObjectChangeKind.DestroyGameObjectHierarchy:
+                    stream.GetDestroyGameObjectHierarchyEvent(i,out var del);
+                    dirty.Add(del.instanceId);break;
+                case ObjectChangeKind.ChangeGameObjectParent:
+                    stream.GetChangeGameObjectParentEvent(i,out var move);
+                    dirty.Add(move.instanceId);break;
+                case ObjectChangeKind.ChangeGameObjectStructureHierarchy:
+                    stream.GetChangeGameObjectStructureHierarchyEvent(i,out var tree);
+                    dirty.Add(tree.instanceId);break;
+                case ObjectChangeKind.UpdatePrefabInstances:
+                    stream.GetUpdatePrefabInstancesEvent(i,out var prefabs);
+                    foreach(var id in prefabs.instanceIds)dirty.Add(id);
+                    break;
+            }
+        }
+        Schedule();
+    }
+    public static void Schedule()
+    {
+        if(queued || dirty.Count==0)return;
+        queued=true;
+        EditorApplication.delayCall+=CheckHierarchyChanges;
+    }
+    public static void Mark(GameObject go)
+    {
+        if(Eligible(go))dirty.Add(go.GetInstanceID());
+    }
+    public static void UpdatePosition(GameObject go,string id)
+    {
+        var t=go.transform;
+        var parent=t.parent?GlobalIdManager.GetId(t.parent.gameObject,PavXNetworkCore.LocalUser.Nick):"";
+        _hierarchyStateCache[id]=(parent,t.GetSiblingIndex());
+    }
+
+    public static void Order(GameObject[] all)
+    {
+        int Depth(Transform t) { int d = 0; while (t.parent) { d++; t = t.parent; } return d; }
+        System.Array.Sort(all, (a,b) => {
+            int diff = Depth(a.transform).CompareTo(Depth(b.transform));
+            return diff != 0 ? diff : a.transform.GetSiblingIndex().CompareTo(b.transform.GetSiblingIndex());
+        });
+    }
+
+    public static string PrefabKey(GameObject go)
+    {
+        var root = PrefabUtility.GetOutermostPrefabInstanceRoot(go);
+        if (!root) return "";
+        if (root == go)
+            return "root:" + AssetDatabase.AssetPathToGUID(PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(go));
+        var source = PrefabUtility.GetCorrespondingObjectFromSource(go);
+        return source ? "child:" + GlobalObjectId.GetGlobalObjectIdSlow(source) : "";
+    }
+
+    public static GameObject ResolveSpawn(ObjectSpawnMessage msg)
+    {
+        string key = msg.AssetPath ?? "";
+        if (key.StartsWith("root:"))
+        {
+            var path = AssetDatabase.GUIDToAssetPath(key.Substring(5));
+            var asset = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+            if (asset) return (GameObject)PrefabUtility.InstantiatePrefab(asset);
+            Debug.LogWarning("[PavX] Missing prefab " + key + ". Check Assets and .meta files.");
+        }
+        if (key.StartsWith("child:"))
+        {
+            var parent = GlobalIdManager.GetObject(msg.ParentId);
+            if (parent)
+                foreach (Transform child in parent.transform)
+                    if (PrefabKey(child.gameObject) == key && !GlobalIdManager.IsRegistered(child.gameObject))
+                        return child.gameObject;
+        }
+        return new GameObject("Remote_Object");
+    }
+
+    public static void RefreshCache()
+    {
+        _knownHierarchyIds.Clear();
+        _hierarchyStateCache.Clear();
+        GameObject[] all = SceneObjects();
+        Order(all);
+        reverse.Clear();
+
+        foreach (GameObject go in all)
+        {
+            if (go == null || go.name.StartsWith(PavXTags.RemoteCameraPrefix)) continue;
+            string id = GlobalIdManager.GetId(go, PavXNetworkCore.LocalUser.Nick);
+            _knownHierarchyIds.Add(id);
+            reverse[go.GetInstanceID()]=id;
+            PavXSession.Remember(go);
+            string pId = go.transform.parent ? GlobalIdManager.GetId(go.transform.parent.gameObject, PavXNetworkCore.LocalUser.Nick) : "";
+            _hierarchyStateCache[id] = (pId, go.transform.GetSiblingIndex());
+        }
+    }
+
+   public static void CheckHierarchyChanges()
+{
+    queued=false;
+    if (!PavXNetworkCore.Ready || dirty.Count==0) return;
+    var changed=new HashSet<GameObject>();
+    var deleted=new List<string>();
+    foreach(int inst in dirty)
+    {
+        var obj=EditorUtility.InstanceIDToObject(inst) as GameObject;
+        if(Eligible(obj))
+        {
+            foreach(var t in obj.GetComponentsInChildren<Transform>(true))
+                if(Eligible(t.gameObject))changed.Add(t.gameObject);
+        }
+        else if(reverse.TryGetValue(inst,out var oldId) && !GlobalIdManager.GetObject(oldId))
+            deleted.Add(oldId);
+    }
+    dirty.Clear();
+    foreach(var id in deleted)
+        PavXNetworkCore.SendMessage(new ObjectDestroyMessage{GlobalId=id});
+    if(deleted.Count!=0)
+    {
+        var stale=new List<int>();
+        foreach(var pair in reverse)
+            if(!GlobalIdManager.GetObject(pair.Value))
+            {
+                stale.Add(pair.Key);
+                _knownHierarchyIds.Remove(pair.Value);
+                _hierarchyStateCache.Remove(pair.Value);
+            }
+        foreach(var key in stale){reverse.Remove(key);GlobalIdManager.ClearCache(key);}
+    }
+    var all=new List<GameObject>(changed).ToArray();
+    Order(all);
+    var created=new List<GameObject>();
+    foreach (GameObject go in all)
+    {
+        if (go == null || go.name.StartsWith(PavXTags.RemoteCameraPrefix) || go.hideFlags != HideFlags.None || !go.scene.IsValid()) continue;
+
+        string id = GlobalIdManager.GetId(go, PavXNetworkCore.LocalUser.Nick);
+        string currentParentId = go.transform.parent ? GlobalIdManager.GetId(go.transform.parent.gameObject, PavXNetworkCore.LocalUser.Nick) : "";
+        int currentIndex = go.transform.GetSiblingIndex();
+
+        if (_knownHierarchyIds.Add(id))
+        {
+            _hierarchyStateCache[id] = (currentParentId, currentIndex);
+            reverse[go.GetInstanceID()]=id;
+            PavXSession.Remember(go);
+            SendSpawn(go);
+            created.Add(go);
+            continue;
+        }
+
+        if (_hierarchyStateCache.TryGetValue(id, out var lastState))
+        {
+            if (lastState.parentId != currentParentId || lastState.index != currentIndex)
+            {
+                PavXNetworkCore.SendMessage(new HierarchyMoveObjectMessage { ObjId = id, ParentId = currentParentId, SiblingIndex = currentIndex });
+                _hierarchyStateCache[id] = (currentParentId, currentIndex);
+            }
+        }
+    }
+
+    foreach (var item in created)
+        if (item) PavXComponentManager.SyncAllComponents(item, null, false, true);
+}
+
+private static void SendSpawn(GameObject go)
+{
+    Transform t = go.transform;
+    string path = PrefabKey(go);
+
+    PavXNetworkCore.SendMessage(new ObjectSpawnMessage
+    {
+        GlobalId = GlobalIdManager.GetId(go, PavXNetworkCore.LocalUser.Nick),
+        AssetPath = path,
+        ParentId = t.parent ? GlobalIdManager.GetId(t.parent.gameObject, PavXNetworkCore.LocalUser.Nick) : string.Empty,
+        SiblingIndex = t.GetSiblingIndex(),
+        OwnerNick = PavXNetworkCore.LocalUser.Nick,
+        PX = t.position.x, PY = t.position.y, PZ = t.position.z,
+        RX = t.rotation.x, RY = t.rotation.y, RZ = t.rotation.z, RW = t.rotation.w
+    });
+    
+    SyncObjectState(go);
+    PavXComponentManager.SyncAllComponents(go, null, true);
+}
+
+    public static void SyncObjectState(GameObject obj)
+    {
+        string objId = GlobalIdManager.GetId(obj, PavXNetworkCore.LocalUser.Nick);
+        Transform t = obj.transform;
+
+        PavXNetworkCore.SendMessage(new TransformMessage
+        {
+            Id = objId,
+            PX = t.position.x, PY = t.position.y, PZ = t.position.z,
+            RX = t.rotation.x, RY = t.rotation.y, RZ = t.rotation.z, RW = t.rotation.w,
+            SX = t.localScale.x, SY = t.localScale.y, SZ = t.localScale.z
+        });
+
+        PavXNetworkCore.SendMessage(new ObjectStateMessage
+        {
+            Id = objId,
+            Name = obj.name,
+            Tag = obj.tag,
+            Layer = obj.layer,
+            IsActive = obj.activeSelf,
+            StaticFlags = (int)GameObjectUtility.GetStaticEditorFlags(obj)
+        });
+    }
+    
+    
+    public static void RegisterObject(string globalId, GameObject go, string parentId, int index)
+    {
+        if (string.IsNullOrEmpty(globalId) || go == null) return;
+
+        _knownHierarchyIds.Add(globalId);
+        _hierarchyStateCache[globalId] = (parentId ?? "", index);
+        reverse[go.GetInstanceID()]=globalId;
+    }
+    
+    public static void RemoveObject(string globalId)
+    {
+        GameObject obj = GlobalIdManager.GetObject(globalId);
+        if (obj != null)
+        {
+            foreach(var t in obj.GetComponentsInChildren<Transform>(true))
+            {
+                int instId=t.gameObject.GetInstanceID();
+                if(!reverse.TryGetValue(instId,out var id))continue;
+                _knownHierarchyIds.Remove(id);_hierarchyStateCache.Remove(id);
+                reverse.Remove(instId);GlobalIdManager.ClearCache(instId);
+            }
+            Object.DestroyImmediate(obj);
+            
+        }
+    }
+    
+    public static void Clear()
+    {
+        _knownHierarchyIds.Clear();
+        _hierarchyStateCache.Clear();
+        dirty.Clear();reverse.Clear();queued=false;
+    }
+}
+#endif
