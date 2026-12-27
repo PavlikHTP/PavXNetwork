@@ -1,32 +1,52 @@
 # PavX Network
 
-Совместное редактирование сцен прямо в Unity Editor. Версия 0.1.0-alpha.1 · протокол 6 · Unity 2021.3 LTS.
+Edit Unity scenes together in real time. Host a session, lock objects by selecting them, and give teammates view-only access.
 
-## Установка
+**0.1.0-alpha.1** · Unity 2021.3 LTS · Protocol 6
 
-В Unity откройте **Window → Package Manager → + → Add package from git URL**. Вставьте адрес https://github.com/PavlikHTP/PavXNetwork.git и допишите в конце **#v0.1.0-alpha.1**. Git должен быть доступен редактору. Для локальной установки выберите **Add package from disk** и укажите корневой package.json.
+> ⚠️ Use a copy of your project on a trusted LAN or VPN. Packets are authenticated but unencrypted. Enable automatic asset imports and MonoBehaviour edits only for trusted teammates.
 
-LiteNetLib 2.1.2 включена для редактора. Если эта DLL уже установлена через NuGetForUnity, используйте тег **#v0.1.0-alpha.1-external** без встроенной DLL. Для него нужна LiteNetLib 2.1.2 под .NET Standard 2.1. Перед миграцией сохраните проект в системе контроля версий и уберите старую копию скриптов PavXNetwork из Assets. Одновременно устанавливайте только один вариант. GUID скриптов сохранены.
+## 📦 Installation
 
-## Первая сессия
+**From disk** — In **Window → Package Manager → + → Add package from disk**, select the package’s root `package.json`.
 
-1. Установите одинаковую версию на всех компьютерах. Сохраните изменения. Откройте одну сцену в Edit Mode.
-2. Выберите **PavX → Network Control**. Задайте ник и общий уникальный пароль длиной от 12 символов.
-3. Хост нажимает **Start Host**. Участники вводят его IPv4 и UDP-порт (по умолчанию 9050), затем нажимают **Join Peer**. При успешном входе клиент переходит на сцену хоста.
-4. Выделение блокирует объект для других участников. Хост может назначать зрителей. Команды для префабов находятся в **PavX → Prefab**, восстановление — в **PavX → Recovery**.
+**From Git** — Once the tags are published, choose **Add package from git URL** and paste one URL below. Unity must be able to run Git.
 
-## Ограничения альфы
+**Default** · Includes LiteNetLib 2.1.2 for the Editor.
 
-Используйте копию проекта и доверенную локальную сеть или VPN. Пакеты аутентифицируются, но не шифруются. Автоматический импорт ассетов и изменения MonoBehaviour включайте только для доверенной команды. Исходники и DLL не передаются. Необходимые скрипты, пакеты, слои и теги должны совпадать у всех участников.
+```text
+https://github.com/PavlikHTP/PavXNetwork.git#v0.1.0-alpha.1
+```
 
-Лимиты импорта — 32 МиБ на файл с метаданными, 256 МиБ на отправителя за подключение. Импортированные файлы находятся в Assets/PavXShared. Локальные конфликты требуют ручной проверки. Для сетевого Apply используйте меню PavX на хосте. После разрыва восстанавливается состояние хоста. Несинхронизированные правки можно извлечь из PavXBackups, автоматического слияния нет.
+**External** · Choose this if you already have LiteNetLib 2.1.2 for .NET Standard 2.1 installed, for example via NuGetForUnity.
 
-## Лицензия
+```text
+https://github.com/PavlikHTP/PavXNetwork.git#v0.1.0-alpha.1-external
+```
 
-PavX Network разрешено использовать только в некоммерческих целях. Для коммерческих проектов, включая монетизируемые игры, нужно отдельное письменное разрешение правообладателей.
+Install only one variant. If upgrading from an `Assets` installation, commit your project first, then remove the old PavXNetwork scripts. Script GUIDs are preserved.
 
-При распространении пакета или предоставлении другим людям сетевого доступа к изменённой версии опубликуйте полный исходный код соответствующей версии PavX Network под той же лицензией. Передайте пользователям ссылку и сохраняйте открытый доступ без регистрации во время распространения или сетевого использования и ещё минимум три года после их окончания.
+## 🚀 Start a session
 
-Личные изменения, которые вы никому не передаёте и не предоставляете по сети, можно оставить закрытыми. Публиковать собственный код игры, сцены и ассеты не требуется.
+1. Match the package version, scripts, dependencies, layers, and tags on every machine. Save your work and open a single scene in Edit Mode.
+2. Open **PavX → Network Control**. Enter a nickname and a shared password unique to this session (at least 12 characters).
+3. **Host** — Click **Start Host** and share your IPv4 address and UDP port (default `9050`) with your team.
+4. **Peers** — Enter the host’s address and port, then click **Join Peer**. Unity opens the host’s scene when you connect.
 
-Полные условия приведены в [LICENSE.md](LICENSE.md). Для LiteNetLib действует отдельная лицензия MIT из [Third Party Notices.md](Third%20Party%20Notices.md).
+Selecting an object locks it for other users. The host can assign viewers and apply shared prefab changes from **PavX → Prefab**.
+
+## 🛠️ Alpha limits and recovery
+
+- **Asset transfers** exclude source code and DLLs. Each file can be up to 32 MiB including metadata. Each sender can transfer up to 256 MiB per connection.
+- **Imports** go to `Assets/PavXShared`. Review local conflicts manually.
+- **Reconnecting** restores the host’s state. Use **PavX → Recovery** to recover unsynced edits from `PavXBackups`. Changes do not merge automatically.
+
+## 📄 License
+
+**Noncommercial use only.** Commercial use, including monetized games, requires separate written permission.
+
+If you distribute PavX Network or let others use a modified version over a network, publish that version’s complete package source under the same license. Share a free, public link that requires no sign-in. Keep it available throughout distribution or network use and for at least three years afterward.
+
+Private changes you neither distribute nor share over a network may stay private. Your independent game code, scenes, and assets may also stay private.
+
+See [LICENSE.md](LICENSE.md) for full terms. LiteNetLib uses the [MIT license](Third%20Party%20Notices.md).
