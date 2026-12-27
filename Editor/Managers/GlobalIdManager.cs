@@ -16,7 +16,7 @@ public static class GlobalIdManager
         if (_instToId.TryGetValue(instId, out string cachedId) && GetObject(cachedId) == obj && obj.TryGetComponent<PavXIdentity>(out var cached) && cached.NetworkId == cachedId)
             return cachedId;
 
-        if (obj.TryGetComponent<PavXIdentity>(out var identity) && !string.IsNullOrEmpty(identity.NetworkId)
+        if (obj.TryGetComponent<PavXIdentity>(out var identity) && Guid.TryParseExact(identity.NetworkId, "D", out _)
             && (GetObject(identity.NetworkId) == null || GetObject(identity.NetworkId) == obj))
         {
             _instToId[instId] = identity.NetworkId;

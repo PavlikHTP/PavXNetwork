@@ -57,8 +57,8 @@ public class ObjectSpawnMessage : INetSerializable
         
         PX = reader.GetFloat(); PY = reader.GetFloat(); PZ = reader.GetFloat();
 
-        if ((flags & SpawnFlags.IsPrefab) != 0) AssetPath = reader.GetString();
-        if ((flags & SpawnFlags.HasParent) != 0) ParentId = reader.GetString();
+        AssetPath = (flags & SpawnFlags.IsPrefab) != 0 ? reader.GetString() : string.Empty;
+        ParentId = (flags & SpawnFlags.HasParent) != 0 ? reader.GetString() : string.Empty;
         
         if ((flags & SpawnFlags.HasRotation) != 0)
         {

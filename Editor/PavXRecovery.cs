@@ -81,10 +81,11 @@ public static class PavXRecovery
         incoming=EditorSceneManager.NewScene(NewSceneSetup.EmptyScene,NewSceneMode.Additive);
         staging=true;
         waiting=false;
-        expires=EditorApplication.timeSinceStartup+180;
+        Progress();
         if(SceneManager.GetActiveScene()!=incoming)EditorSceneManager.SetActiveScene(incoming);
         return incoming.IsValid() && incoming.isLoaded && SceneManager.GetActiveScene()==incoming;
     }
+    public static void Progress(){if(staging) expires=EditorApplication.timeSinceStartup+600;}
     public static bool Complete(int expected)
     {
         if(!staging || !incoming.IsValid() || incoming!=SceneManager.GetActiveScene() ||
@@ -132,7 +133,7 @@ public static class PavXRecovery
     }
     public static void Tick(double now)
     {
-        if(staging && now>expires){Core.Stop();return;}
+        if(staging && now>expires){PavXLogManager.Log("No scene progress for 10 minutes",NetLogType.Error);Core.Stop();return;}
         if(waiting && now>=retryAt && Core.Manager.ConnectedPeersCount==0)
         {
             attempts++;

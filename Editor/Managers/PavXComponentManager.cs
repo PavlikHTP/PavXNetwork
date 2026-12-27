@@ -73,24 +73,35 @@ private static int SlotOf(Component comp) =>
             }
             if (structureOnly) continue;
 
-            SerializedObject so = new SerializedObject(comp);
-        so.Update(); 
+        using var so = new SerializedObject(comp);
+        so.Update();
+        void SendField(SerializedProperty field)
+        {
+            if (!PavXGuard.Field(field)) return;
+            string value = GetValueAsString(field);
+            if (value == null) return;
+            var msg = new ComponentUpdateMessage {
+                ObjectId = objId, ComponentType = add.ComponentType, Slot = add.Slot,
+                PropertyPath = field.propertyPath, Value = value
+            };
+            if (targetPeer != null) PavXNetworkCore.SendToPeer(targetPeer, msg);
+            else PavXNetworkCore.SendMessage(msg);
+        }
+
+        var materials = comp is Renderer ? so.FindProperty("m_Materials") : null;
+        bool sendSlots = materials != null && materials.isArray;
+        if (sendSlots)
+        {
+            SendField(so.FindProperty("m_Materials.Array.size"));
+            for (int i = 0; i < materials.arraySize; i++)
+                SendField(materials.GetArrayElementAtIndex(i));
+        }
+
         SerializedProperty prop = so.GetIterator();
         while (prop.NextVisible(true))
         {
-            if (!PavXGuard.Field(prop)) continue;
-                string val = GetValueAsString(prop);
-            if (val != null)
-            {
-                var msg = new ComponentUpdateMessage {
-                    ObjectId = objId,
-                    ComponentType = comp.GetType().AssemblyQualifiedName, Slot = SlotOf(comp),
-                    PropertyPath = prop.propertyPath,
-                    Value = val
-                };
-                if (targetPeer != null) PavXNetworkCore.SendToPeer(targetPeer, msg);
-                else PavXNetworkCore.SendMessage(msg);
-            }
+            if (sendSlots && prop.propertyPath.StartsWith("m_Materials.", System.StringComparison.Ordinal)) continue;
+            SendField(prop);
         }
     }
 }

@@ -58,7 +58,7 @@ public static class PavXNetworkCore
 
     public static void StartHost(int port, string password, string nick, Color col, int maxPlayers, int interval)
     {
-        if(!Credentials(password,nick))return;
+        if(PavXProject.Active || !Credentials(password,nick))return;
         Stop();
         PavXRecovery.Begin();
         IsServer = true;
@@ -73,11 +73,12 @@ public static class PavXNetworkCore
             PavXSelectionHandler.HandleSelectionChange();
             PavXLogManager.Log($"[SYS] Host started on {port}. Max: {MaxPeers}", NetLogType.Success);
         }
+        else PavXLogManager.Log($"Cannot host on UDP port {port}.",NetLogType.Error);
     }
 
     public static void Connect(string ip, int port, string password, string nick, Color col, int interval)
     {
-        if(!Credentials(password,nick))return;
+        if(PavXProject.Active || !Credentials(password,nick))return;
         bool proceed = EditorUtility.DisplayDialog(
             "PavX Network Connection",
             "Unity will load the host scene and close your saved scene after receipt. Save your changes first.",
@@ -115,6 +116,7 @@ public static class PavXNetworkCore
         {
             Dial(ip,port);
         }
+        else PavXLogManager.Log("Cannot start the UDP client.",NetLogType.Error);
     }
 
     static bool Credentials(string password,string nick)
@@ -139,7 +141,7 @@ public static class PavXNetworkCore
         stopping=true;
         PavXRecovery.Stop();
         PavXAssets.Reset();
-        PavXGuard.Reset();
+        PavXGuard.Reset(); rejectionLogs.Clear();
         SessionPassword="";
         wire=null;
         if (Manager != null && Manager.IsRunning)
@@ -212,11 +214,21 @@ public static class PavXNetworkCore
         if(reader.AvailableBytes!=0)throw new FormatException("Unexpected trailing data");
     }
 
+    static readonly Dictionary<(int,string,System.Type),double> rejectionLogs = new Dictionary<(int,string,System.Type),double>();
     static bool AcceptEdit(NetPeer peer,object msg)
     {
-        if(PavXGuard.Accept(peer.Id,msg))return true;
-        PavXLogManager.Log($"[LOCK] Rejected conflicting or invalid edit from {peer.Id}",NetLogType.Warning);
-        if(IsServer && PavXGuard.Valid(msg))
+        var reason = PavXGuard.Rejection(peer.Id,msg,out bool valid);
+        if(reason==null){if(!IsServer)PavXRecovery.Progress();return true;}
+        var key = (peer.Id,reason,msg.GetType());
+        double now = EditorApplication.timeSinceStartup;
+        if(!rejectionLogs.TryGetValue(key,out var last) || now-last>=2)
+        {
+            rejectionLogs[key]=now;
+            string source = IsServer ? $"peer {peer.Id}" : "host";
+            string id = Guid.TryParseExact(PavXGuard.Key(msg),"D",out var guid) ? guid.ToString() : "invalid";
+            PavXLogManager.Log($"[EDIT] {msg.GetType().Name} from {source} rejected: {reason} (object {id})",NetLogType.Warning);
+        }
+        if(IsServer && valid)
         {
             PavXSession.Publish();
             if(msg is ObjectDestroyMessage || msg is ObjectSpawnMessage)Resync(peer);
@@ -268,7 +280,7 @@ public static class PavXNetworkCore
                 GlobalIdManager.Reset();
                 PavXHierarchyManager.Clear();
                 PavXSession.Reset();
-                PavXGuard.Reset();
+                PavXGuard.Reset(); rejectionLogs.Clear();
             }
             else if(PavXGuard.GuestsReadOnly) PavXGuard.ReadOnly.Add(peer.Id);
             var initialData = new PavXPeerData(peer.Id, new UserInfoMessage { Nick = "Connecting..." });
@@ -326,7 +338,7 @@ public static class PavXNetworkCore
         _processor.SubscribeReusable<PavXLoaded,NetPeer>((msg,peer) =>
         {
             if (IsServer || PavXSession.Loaded) return;
-            if(!PavXRecovery.Complete(msg.Count)) throw new InvalidOperationException("Incomplete snapshot");
+            if(!PavXRecovery.Complete(msg.Count)) throw new InvalidOperationException($"Snapshot failed: expected {msg.Count} objects, registered {PavXHierarchyManager.Count}");
             PavXSession.Loaded = true;
             PavXLogManager.Log($"[SYNC] Host snapshot received ({msg.Count} objects)", NetLogType.Success);
         });
@@ -492,7 +504,7 @@ public static class PavXNetworkCore
                 try
                 {
                     go.name = msg.Name;
-                    go.tag = msg.Tag;
+                    PavXGuard.ApplyTag(go,msg);
                     go.layer = msg.Layer;
                     if (go.activeSelf != msg.IsActive) go.SetActive(msg.IsActive);
                     GameObjectUtility.SetStaticEditorFlags(go, (StaticEditorFlags)msg.StaticFlags);

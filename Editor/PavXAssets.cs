@@ -25,7 +25,7 @@ public class PavXFile
 public static class PavXAssets
 {
     public static bool Enabled;
-    const int Max=32*1024*1024, Part=16384;
+    const int Max=128*1024*1024, Part=16384;
     const string Dir="Assets/PavXShared";
     static readonly HashSet<string> allowed=new HashSet<string>{
         ".prefab",".mat",".png",".jpg",".jpeg",".tga",".fbx",".obj",".wav",".ogg",".mp3",".anim",".controller",".physicmaterial"};
@@ -33,6 +33,7 @@ public static class PavXAssets
     {
         public Queue<object> queue=new Queue<object>();
         public HashSet<string> known=new HashSet<string>();
+        public string deferred;
         public int pending;
         public PavXFile offer;
         public byte[] file;
@@ -48,8 +49,12 @@ public static class PavXAssets
     static readonly Dictionary<NetPeer,Output> outputs=new Dictionary<NetPeer,Output>();
     static readonly Dictionary<NetPeer,Input> inputs=new Dictionary<NetPeer,Input>();
     static readonly Dictionary<NetPeer,long> totals=new Dictionary<NetPeer,long>();
+    public static long ReceivedBytes {get; private set;}
+    public static int Imported {get; private set;}
+    public static int Queued => outputs.Values.Sum(o=>o.queue.Count + (o.offer==null?0:1));
+    public static int Receiving => inputs.Count;
     public static void Close(NetPeer peer){outputs.Remove(peer);inputs.Remove(peer);totals.Remove(peer);}
-    public static void Reset(){outputs.Clear();inputs.Clear();totals.Clear();}
+    public static void Reset(){outputs.Clear();inputs.Clear();totals.Clear();ReceivedBytes=0;Imported=0;}
     public static string Digest(byte[] bytes)
     {
         using(var hash=SHA256.Create()) return BitConverter.ToString(hash.ComputeHash(bytes)).Replace("-","");
@@ -67,15 +72,23 @@ public static class PavXAssets
     {
         if(!Safe(path) || !File.Exists(path) || !File.Exists(path+".meta")) return null;
         long size=new FileInfo(path).Length, meta=new FileInfo(path+".meta").Length;
-        if(size<1 || meta<1 || meta>1048576 || size+meta+4>Max)return null;
-        using(var stream=new MemoryStream())
-        using(var writer=new BinaryWriter(stream))
+        if(size<1 || meta<1 || meta>4194304 || size+meta+4>Max)return null;
+        var result=new byte[checked((int)(size+meta+4))];
+        Buffer.BlockCopy(BitConverter.GetBytes((int)meta),0,result,0,4);
+        void ReadInto(string file,int start,int length)
         {
-            writer.Write((int)meta);
-            writer.Write(File.ReadAllBytes(path+".meta"));
-            writer.Write(File.ReadAllBytes(path));
-            return stream.ToArray();
+            using var input=File.OpenRead(file);
+            if(input.Length!=length)throw new IOException("Asset changed: "+file);
+            while(length>0)
+            {
+                int read=input.Read(result,start,length);
+                if(read==0)throw new EndOfStreamException();
+                start+=read;length-=read;
+            }
         }
+        ReadInto(path+".meta",4,(int)meta);
+        ReadInto(path,4+(int)meta,(int)size);
+        return result;
     }
     static string Existing(string id)
     {
@@ -90,7 +103,7 @@ public static class PavXAssets
         if(!ValidId(id)||!allowed.Contains(ext)||data==null||data.Length<6||data.Length>Max||Digest(data)!=digest)
             throw new InvalidDataException("Invalid asset");
         var n=BitConverter.ToInt32(data,0);
-        if(n<1||n>1048576||n+4>=data.Length)throw new InvalidDataException("Invalid meta size");
+        if(n<1||n>4194304||n+4>=data.Length)throw new InvalidDataException("Invalid meta size");
         var meta=Encoding.UTF8.GetString(data,4,n);
         var matches=Regex.Matches(meta,@"(?m)^guid: ([0-9a-f]{32})\r?$");
         if(matches.Count!=1 || matches[0].Groups[1].Value!=id || meta.Contains("ScriptedImporter:") ||
@@ -159,9 +172,9 @@ public static class PavXAssets
             foreach(var dep in AssetDatabase.GetDependencies(path,true).Where(x=>x!=path).Concat(new[]{path}))
                 if(Safe(dep) && o.known.Add(dep)) o.queue.Enqueue(dep);
         }
-        if(o.offer==null && o.queue.Count==0){Core.Raw(peer,packet);return;}
+        if(o.offer==null && o.deferred==null && o.queue.Count==0){Core.Raw(peer,packet);return;}
         if(message is CameraMessage)return;
-        if((o.pending+=packet.Length)>64*1024*1024){peer.Disconnect();return;}
+        if((o.pending+=packet.Length)>128*1024*1024){peer.Disconnect();return;}
         o.queue.Enqueue(packet);
     }
     public static void Tick(double now)
@@ -180,20 +193,27 @@ public static class PavXAssets
                         var bytes=new byte[n];Buffer.BlockCopy(o.file,o.cursor,bytes,0,n);
                         Core.Control(peer,new PavXFile{Op="part",Id=o.offer.Id,Offset=o.cursor,Bytes=bytes});
                         o.cursor+=n;
+                        o.deadline=now+600;
                         if(o.cursor==o.file.Length)o.cursor=-1;
                     }
                     continue;
                 }
-                for(int i=0;i<256 && o.queue.Count>0;i++)
+                for(int i=0;i<256 && (o.deferred!=null || o.queue.Count>0);i++)
                 {
-                    var item=o.queue.Dequeue();
+                    var item=o.deferred ?? o.queue.Dequeue();
                     if(item is byte[] data){o.pending-=data.Length;Core.Raw(peer,data);continue;}
                     var path=(string)item;
+                    if(outputs.Values.Sum(item=>(long)(item.file?.Length??0))>384L*1024*1024)
+                    {
+                        o.deferred=path;
+                        break;
+                    }
+                    o.deferred=null;
                     o.file=Bundle(path);
-                    if(o.file==null){Debug.LogWarning("[PavX] Cannot send "+path);continue;}
+                    if(o.file==null){PavXLogManager.Log("Skipped missing or oversized asset: "+path,NetLogType.Warning);continue;}
                     o.offer=new PavXFile {Op="offer",Id=AssetDatabase.AssetPathToGUID(path),Ext=Path.GetExtension(path).ToLowerInvariant(),
                         Size=o.file.Length,Digest=Digest(o.file)};
-                    o.deadline=now+120;
+                    o.deadline=now+600;
                     Core.Control(peer,o.offer);
                     break;
                 }
@@ -222,7 +242,11 @@ public static class PavXAssets
                 }
             }
             totals.TryGetValue(peer,out var total);
-            if(total+f.Size>256L*1024*1024)throw new InvalidDataException("Asset budget exceeded");
+            if(total+f.Size>8L*1024*1024*1024 || inputs.Values.Sum(i=>(long)i.bytes.Length)+f.Size>512L*1024*1024)
+            {
+                PavXLogManager.Log("Asset skipped: session or memory limit reached",NetLogType.Warning);
+                Reply("skip");return;
+            }
             totals[peer]=total+f.Size;
             inputs[peer]=new Input{id=f.Id,ext=f.Ext,digest=f.Digest,bytes=new byte[f.Size]};
             Reply("get");return;
@@ -232,12 +256,13 @@ public static class PavXAssets
             if(!Enabled || (Core.IsServer && PavXGuard.ReadOnly.Contains(peer.Id)) || !inputs.TryGetValue(peer,out var x)||x.id!=f.Id||f.Offset!=x.count||
                 f.Bytes==null||f.Bytes.Length==0||f.Bytes.Length>Part||x.count+f.Bytes.Length>x.bytes.Length)
                 throw new InvalidDataException("Bad asset chunk");
-            Buffer.BlockCopy(f.Bytes,0,x.bytes,x.count,f.Bytes.Length);x.count+=f.Bytes.Length;
+            Buffer.BlockCopy(f.Bytes,0,x.bytes,x.count,f.Bytes.Length);x.count+=f.Bytes.Length;ReceivedBytes+=f.Bytes.Length;PavXRecovery.Progress();
             if(x.count==x.bytes.Length)
             {
                 inputs.Remove(peer);
                 var path=Import(x.id,x.ext,x.digest,x.bytes);
                 Invalidate(path);
+                Imported++;
                 Reply("done");
             }
             return;

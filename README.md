@@ -2,7 +2,7 @@
 
 Edit Unity scenes together in real time. Host a session, lock objects by selecting them, and give teammates view-only access.
 
-**0.1.0-alpha.1** · Unity 2021.3 LTS · Protocol 6
+**0.2.0-alpha.1** · Unity 2021.3 LTS · Scene protocol 6 · Project protocol 2
 
 > ⚠️ Use a copy of your project on a trusted LAN or VPN. Packets are authenticated but unencrypted. Enable automatic asset imports and MonoBehaviour edits only for trusted teammates.
 
@@ -15,31 +15,57 @@ Edit Unity scenes together in real time. Host a session, lock objects by selecti
 **Default** · Includes LiteNetLib 2.1.2 for the Editor.
 
 ```text
-https://github.com/PavlikHTP/PavXNetwork.git#v0.1.0-alpha.1
+https://github.com/PavlikHTP/PavXNetwork.git#v0.2.0-alpha.1
 ```
 
 **External** · Choose this if you already have LiteNetLib 2.1.2 for .NET Standard 2.1 installed, for example via NuGetForUnity.
 
 ```text
-https://github.com/PavlikHTP/PavXNetwork.git#v0.1.0-alpha.1-external
+https://github.com/PavlikHTP/PavXNetwork.git#v0.2.0-alpha.1-external
 ```
 
 Install only one variant. If upgrading from an `Assets` installation, commit your project first, then remove the old PavXNetwork scripts. Script GUIDs are preserved.
 
-## 🚀 Start a session
+## 🔄 Choose a sync mode
 
-1. Match the package version, scripts, dependencies, layers, and tags on every machine. Save your work and open a single scene in Edit Mode.
-2. Open **PavX → Network Control**. Enter a nickname and a shared password unique to this session (at least 12 characters).
-3. **Host** — Click **Start Host** and share your IPv4 address and UDP port (default `9050`) with your team.
-4. **Peers** — Enter the host’s address and port, then click **Join Peer**. Unity opens the host’s scene when you connect.
+Open **PavX → Network Control → Session**. Select **Host** or **Join**. Use the same mode, port number (default `9050`) and unique password (12+ characters) on both computers. Guests enter the host’s IPv4 address. Live sessions use UDP. Full Project Sync uses TCP on the same port number. Install the updated package on both machines.
 
-Selecting an object locks it for other users. The host can assign viewers and apply shared prefab changes from **PavX → Prefab**.
+| Mode | What arrives |
+| --- | --- |
+| Scene Only | Live edits using assets already installed on both machines. |
+| Scene + Assets | Live edits plus supported models, textures, materials, audio, animations and prefabs in `Assets/PavXShared`. No source code or DLL imports. |
+| Full Project Sync | A separate, one-time copy of saved files under `Assets`, `Packages` and `ProjectSettings`, including scripts, plug-ins and shaders. |
 
-## 🛠️ Alpha limits and recovery
+### Live sessions
 
-- **Asset transfers** exclude source code and DLLs. Each file can be up to 32 MiB including metadata. Each sender can transfer up to 256 MiB per connection.
-- **Imports** go to `Assets/PavXShared`. Review local conflicts manually.
-- **Reconnecting** restores the host’s state. Use **PavX → Recovery** to recover unsynced edits from `PavXBackups`. Changes do not merge automatically.
+Save your work, open one scene in Edit Mode and match package versions, scripts, render pipelines and layers. Select **Start host** and **Join session**. Missing tags used by host objects are added to the client project and persist after disconnect. Enable MonoBehaviour field sync only with trusted users.
+
+Selection locks objects. **People** shows latency, following and host controls. Use **Activity** to filter warnings or copy the log. Apply prefab changes from **PavX → Prefab** on the host.
+
+### Full project transfer
+
+1. Save changes and review the shared folders for private files, credentials and redistribution permissions. Use a trusted LAN or VPN.
+2. Select **Full Project Sync** on both machines. The host chooses **Share project copy**. One authenticated recipient can download per session.
+3. The guest chooses **Download / resume** outside the open project and confirms. Leave the host files unchanged during transfer.
+4. Review the new folder before opening it in Unity Hub. Scripts and plug-ins can run when opened. Incomplete copies retain the `.partial` suffix. No automatic launch or merge occurs.
+5. For live editing, open the copy and start a new session in either live mode.
+
+### Resume or update a copy
+
+Restart sharing on the host. On the guest select the **same parent folder**, not the previous project itself. Review the folders listed in the confirmation. PavX reuses matching blocks from the newest PavX copy and the newest `.partial` folder there. Keep those folders until the new copy is verified. For unrelated projects, choose separate parent folders.
+
+The sender indexes saved files in batches. Files up to 1 MiB get one SHA-256 digest. Larger files are checked in 1 MiB blocks. Only missing or changed blocks cross the network. Small files travel together in frames up to 1 MiB. LZ4 is used when it saves at least 2%. The dashboard shows application traffic including metadata, bytes reused locally and compression savings.
+
+Each run builds a fresh copy. You need free space for the whole project, even on a repeat download. Older copies and incomplete downloads stay untouched. There is no automatic merge, deletion or reconnection.
+
+The copy includes embedded packages and the package manifest. Registry and Git packages still need to resolve in Unity. External local dependencies may need new paths. A local PavX dependency is remapped when the receiver has a local PavX installation. Linked directories, project caches, Git metadata and common secret filenames are excluded. Review other files yourself.
+
+## 🛠️ Profiles, limits and recovery
+
+- **Profiles** autosave under `%APPDATA%/PavXEngine/Configs` on Windows. The last profile is remembered per project. **Manage profiles** lets you save a copy or restore the previous save. Passwords stay out of profile files.
+- **Scene + Assets** supports 128 MiB per file including metadata (4 MiB max for metadata), 8 GiB per sender per connection and a 128 MiB scene packet queue. Review local conflicts manually.
+- **Full Project Sync** streams up to 128 GiB and 500,000 files to disk. A stalled transfer times out after 10 minutes.
+- **Reconnecting** restores the host’s scene. Use **PavX → Recovery** to recover unsynced edits from `PavXBackups`. Changes do not merge automatically.
 
 ## 📄 License
 

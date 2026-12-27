@@ -39,6 +39,7 @@ public static class PavXSession
 
     public static void Forget(string id)
     {
+        PavXGuard.ForgetTag(id);
         if (Core.IsServer && owners.Remove(id)) Publish();
     }
 

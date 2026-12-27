@@ -232,7 +232,7 @@ private static void SendSpawn(GameObject go)
         {
             Id = objId,
             Name = obj.name,
-            Tag = obj.tag,
+            Tag = PavXGuard.OutgoingTag(objId,obj.tag),
             Layer = obj.layer,
             IsActive = obj.activeSelf,
             StaticFlags = (int)GameObjectUtility.GetStaticEditorFlags(obj)

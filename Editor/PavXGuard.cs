@@ -10,12 +10,61 @@ using Core=PavXNetworkCore;
 public static class PavXGuard
 {
     public static bool AllowScripts;
+    static readonly Dictionary<string,(string remote,string local)> missingTags = new Dictionary<string,(string,string)>();
+    static readonly HashSet<string> warnedTags = new HashSet<string>();
+    static bool KnownTag(string tag) => tag=="Untagged" || UnityEditorInternal.InternalEditorUtility.tags.Contains(tag);
+
+    // Bound persistent project changes from a remote session.
+    const int MaxNewTags = 128;
+    static readonly HashSet<string> attemptedTags = new HashSet<string>();
+
+    static bool EnsureLocalTag(string tag)
+    {
+        if(KnownTag(tag)) return true;
+        if(string.IsNullOrWhiteSpace(tag) || tag.Length > 255 || tag.Any(char.IsControl) ||
+           attemptedTags.Count >= MaxNewTags || !attemptedTags.Add(tag)) return false;
+        try
+        {
+            var settings = AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/TagManager.asset");
+            if(settings.Length == 0 || !settings[0]) return false;
+            UnityEditorInternal.InternalEditorUtility.AddTag(tag);
+            AssetDatabase.SaveAssetIfDirty(settings[0]);
+            return KnownTag(tag);
+        }
+        catch(Exception ex)
+        {
+            Debug.LogWarning("[PavX] Cannot add project tag: " + ex.Message);
+            return false;
+        }
+    }
+
+    public static void ApplyTag(GameObject go, ObjectStateMessage state)
+    {
+        if(Core.IsServer || EnsureLocalTag(state.Tag))
+        {
+            go.tag=state.Tag;
+            missingTags.Remove(state.Id);
+            return;
+        }
+        missingTags[state.Id]=(state.Tag,go.tag);
+        if(warnedTags.Count < MaxNewTags && warnedTags.Add(state.Tag))
+            PavXLogManager.Log("[TAG] Could not register a host tag. Kept the local tag and applied other fields.", NetLogType.Warning);
+    }
+
+    public static string OutgoingTag(string id,string local)
+    {
+        if(!Core.IsServer && missingTags.TryGetValue(id,out var saved) && local==saved.local)
+            return saved.remote;
+        return local;
+    }
+
+    public static void ForgetTag(string id) => missingTags.Remove(id);
     public static bool GuestsReadOnly;
     public static readonly HashSet<int> ReadOnly=new HashSet<int>();
     static Dictionary<string,Type> types;
     static readonly Dictionary<string,(long revision,int author)> changes=new Dictionary<string,(long,int)>();
     public static long Revision, Received;
-    public static void Reset(){ReadOnly.Clear();changes.Clear();Revision=Received=0;}
+    public static void Reset(){ReadOnly.Clear();changes.Clear();missingTags.Clear();warnedTags.Clear();attemptedTags.Clear();Revision=Received=0;}
     public static void Disconnect(int peer)
     {
         ReadOnly.Remove(peer);
@@ -59,7 +108,7 @@ public static class PavXGuard
         {
             case TransformMessage t: return Finite(t.PX,t.PY,t.PZ,t.RX,t.RY,t.RZ,t.RW,t.SX,t.SY,t.SZ);
             case ObjectStateMessage s: return s.Layer>=0&&s.Layer<32&&s.Name!=null&&s.Name.Length<=1024&&
-                UnityEditorInternal.InternalEditorUtility.tags.Contains(s.Tag);
+                !string.IsNullOrEmpty(s.Tag) && s.Tag.Length<=1024 && (!Core.IsServer || KnownTag(s.Tag));
             case ObjectSpawnMessage o:
                 return Parent(o.ParentId) && o.SiblingIndex>=0 && o.SiblingIndex<1000000 &&
                     Finite(o.PX,o.PY,o.PZ,o.RX,o.RY,o.RZ,o.RW) && (string.IsNullOrEmpty(o.AssetPath) ||
@@ -75,18 +124,34 @@ public static class PavXGuard
             default:return true;
         }
     }
-    public static bool Accept(int actor,object msg)
+    public static string Rejection(int actor,object msg, out bool valid)
     {
-        if(!Valid(msg))return false;
-        if(!Core.IsServer)return true;
-        if(ReadOnly.Contains(actor)||!PavXSession.AllowMessage(actor,msg)||Received>Revision)return false;
+        valid=Valid(msg);
+        if(!valid)
+        {
+            if(!Guid.TryParseExact(Key(msg),"D",out _))return "invalid object GUID";
+            if(msg is ObjectSpawnMessage s && !string.IsNullOrEmpty(s.ParentId) && !GlobalIdManager.GetObject(s.ParentId))
+                return "missing parent";
+            if(msg is ObjectStateMessage state)
+            {
+                if(state.Layer<0 || state.Layer>=32)return $"invalid layer {state.Layer}";
+                if(state.Name==null || state.Name.Length>1024)return "invalid object name";
+                return "invalid or unknown tag";
+            }
+            return "invalid message fields";
+        }
+        if(!Core.IsServer)return null;
+        if(ReadOnly.Contains(actor))return "read-only peer";
+        if(!PavXSession.AllowMessage(actor,msg))return "object or hierarchy locked";
+        if(Received>Revision)return "future revision";
         if(msg is ObjectSpawnMessage spawn && !string.IsNullOrEmpty(spawn.AssetPath) && spawn.AssetPath.StartsWith("root:"))
         {
             var path=AssetDatabase.GUIDToAssetPath(spawn.AssetPath.Substring(5));
-            if(!path.StartsWith("Assets/") || !AssetDatabase.LoadAssetAtPath<GameObject>(path))return false;
+            if(!path.StartsWith("Assets/") || !AssetDatabase.LoadAssetAtPath<GameObject>(path))return "unavailable prefab";
         }
         var id=Key(msg);
-        return !changes.TryGetValue(id,out var prior)||prior.author==actor||prior.revision<=Received;
+        return changes.TryGetValue(id,out var prior) && prior.author!=actor && prior.revision>Received
+            ? "stale revision" : null;
     }
     public static void Commit(int actor,object msg)
     {
