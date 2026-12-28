@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0-alpha.2
+
+- Fixed NullReferenceException when rendering remote object outlines.
+- Reduced local network update interval to 1 ms.
+- Removed the Scene View refresh rate limit during local testing.
+- Improved visual smoothness when using two Unity Editors.
+
 ## 0.3.0-alpha.1
 
 - Add Second Editor for local Edit Mode testing with an independent project copy and optional loopback host and client.

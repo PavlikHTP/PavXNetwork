@@ -262,7 +262,7 @@ public class PavXNetworkWindow : EditorWindow
             error="";
             // The menu can open a new window before Unity builds its visual tree.
             PavXLocalTest.Start(connect,shell != null && Q<Toggle>("testAssets").value,
-                shell != null && Q<Toggle>("testFields").value,config.syncInterval);
+                shell != null && Q<Toggle>("testFields").value);
         }
         catch(Exception e){Report(e);}
         if(shell!=null) Refresh();

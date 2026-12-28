@@ -859,8 +859,12 @@ public static class PavXNetworkCore
         PavXAssets.Tick(now);
         if (!Ready) return;
 
-        if(Peers.Count==0||now<nextCamera)return;
-        nextCamera=now+Math.Max(0.033,SyncIntervalMs/1000.0);
+        if(Peers.Count==0)return;
+        if(!PavXLocalTest.LocalSession)
+        {
+            if(now<nextCamera)return;
+            nextCamera=now+Math.Max(0.033,SyncIntervalMs/1000.0);
+        }
         SceneView.RepaintAll();
 
         if (Selection.objects.Length > 0)

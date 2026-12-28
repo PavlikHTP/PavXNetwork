@@ -16,8 +16,8 @@ static class SecondEditor
     {
         var serverEvents=new EventBasedNetListener();
         var clientEvents=new EventBasedNetListener();
-        var server=new NetManager(serverEvents) { IPv6Enabled=false, ReuseAddress=false };
-        var client=new NetManager(clientEvents) { IPv6Enabled=false, ReuseAddress=false };
+        var server=new NetManager(serverEvents) { IPv6Enabled=false, ReuseAddress=false, UpdateTime=1 };
+        var client=new NetManager(clientEvents) { IPv6Enabled=false, ReuseAddress=false, UpdateTime=1 };
         bool connected=false;
         serverEvents.ConnectionRequestEvent += r=>r.AcceptIfKey("PavX-7");
         clientEvents.PeerConnectedEvent += peer=>connected=true;

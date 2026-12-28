@@ -2,7 +2,7 @@
 
 Edit Unity scenes together in real time. Host a session, lock objects by selecting them, and give teammates view-only access.
 
-**0.3.0-alpha.1** · Unity 6.7 LTS (6000.7+) · Scene protocol 7 · Project protocol 2
+**0.3.0-alpha.2** · Unity 6.7 LTS (6000.7+) · Scene protocol 7 · Project protocol 2
 
 > ⚠️ Use a copy of your project on a trusted LAN or VPN. Packets are authenticated but unencrypted. Enable automatic asset imports and MonoBehaviour edits only for trusted teammates.
 
@@ -15,13 +15,13 @@ Edit Unity scenes together in real time. Host a session, lock objects by selecti
 **Default** · Includes LiteNetLib 2.1.2 for the Editor.
 
 ```text
-https://github.com/PavlikHTP/PavXNetwork.git#v0.3.0-alpha.1
+https://github.com/PavlikHTP/PavXNetwork.git#v0.3.0-alpha.2
 ```
 
 **External** · Choose this if you already have LiteNetLib 2.1.2 for .NET Standard 2.1 installed, for example via NuGetForUnity.
 
 ```text
-https://github.com/PavlikHTP/PavXNetwork.git#v0.3.0-alpha.1-external
+https://github.com/PavlikHTP/PavXNetwork.git#v0.3.0-alpha.2-external
 ```
 
 Install only one variant. If upgrading from an `Assets` installation, commit your project first, then remove the old PavXNetwork scripts. Script GUIDs are preserved.

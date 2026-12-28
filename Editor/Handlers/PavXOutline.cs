@@ -9,6 +9,7 @@ internal static class PavXOutline
 {
     static readonly List<Renderer> Children = new List<Renderer>();
     static readonly List<GameObject> Roots = new();
+    static GameObject[] outlineRoots = System.Array.Empty<GameObject>();
     static readonly List<Vector2> Anchors = new();
     static readonly Plane[] Planes = new Plane[6];
     static GUIStyle badge;
@@ -16,6 +17,7 @@ internal static class PavXOutline
     internal static void Release()
     {
         badge = null;
+        outlineRoots = System.Array.Empty<GameObject>();
         Children.Clear();
         Roots.Clear();
         Anchors.Clear();
@@ -64,7 +66,7 @@ internal static class PavXOutline
         GeometryUtility.CalculateFrustumPlanes(camera, Planes);
         foreach (var id in selection)
         {
-            if (!(EditorUtility.EntityIdToObject(id) is GameObject go) ||
+            if (!(EditorUtility.EntityIdToObject(id) is GameObject go) || !go ||
                 !go.activeInHierarchy || SceneVisibilityManager.instance.IsHidden(go)) continue;
             var parent = go.transform.parent;
             while (parent && !selection.Contains(parent.gameObject.GetEntityId())) parent = parent.parent;
@@ -72,7 +74,10 @@ internal static class PavXOutline
         }
         if (Roots.Count == 0) return;
         var color = new Color(user.R, user.G, user.B, user.IsActive ? 1f : .45f);
-        Handles.DrawOutline(Roots, color, color, 0f);
+        // Unity 6.7 passes the entire List backing array to FilterEntityIds, including unused slots.
+        if (outlineRoots.Length != Roots.Count) outlineRoots = new GameObject[Roots.Count];
+        Roots.CopyTo(outlineRoots);
+        Handles.DrawOutline(outlineRoots, color, color, 0f);
         float w = camera.pixelWidth, h = camera.pixelHeight;
         Handles.BeginGUI();
         try

@@ -24,14 +24,14 @@ internal static class PavXLocalTest
     internal static bool Running => child != null && !child.HasExited;
     internal static bool LocalSession { get; private set; }
     internal static string Status => Copying ? worker.Status :
-        LocalSession && Core.Ready && Core.Peers.Count>0 ? "Connected locally   ·   Edit Mode" : status;
+        LocalSession && Core.Ready && Core.Peers.Count>0 ? $"Connected locally   ·   Edit Mode   ·   {Core.SyncIntervalMs} ms sync interval" : status;
 
     static string status = "";
     static Task job;
     static PavXLocalCopy worker;
     static Process child;
     static bool connect, assets, scripts, cancelled;
-    static int interval;
+    const int LocalIntervalMs = 1;
     static Scene original;
     static string join;
     static double readyAfter;
@@ -74,13 +74,12 @@ internal static class PavXLocalTest
             throw new InvalidOperationException("Open one scene in Edit Mode outside Prefab Mode.");
     }
 
-    internal static void Start(bool autoJoin, bool shareAssets, bool syncScripts, int syncInterval)
+    internal static void Start(bool autoJoin, bool shareAssets, bool syncScripts)
     {
         if (Copying) return;
         connect=autoJoin;
         assets=shareAssets;
         scripts=syncScripts;
-        interval=syncInterval;
         CheckIdle();
         PavXLocalCopy.ValidateDestination(Root,Folder);
         bool reuse=PavXLocalCopy.Matches(Root,Folder);
@@ -139,10 +138,10 @@ internal static class PavXLocalTest
                 using (var rng=RandomNumberGenerator.Create()) rng.GetBytes(bytes);
                 string key=Convert.ToBase64String(bytes);
                 SetOptions(assets,scripts);
-                Core.StartHost(0,key,"Local Host",new Color(.14f,.83f,.7f),1,interval,true);
+                Core.StartHost(0,key,"Local Host",new Color(.14f,.83f,.7f),1,LocalIntervalMs,true);
                 if (!Core.Ready || !Core.IsServer) throw new IOException("Could not start a local host.");
                 LocalSession=true;
-                start.EnvironmentVariables[Ticket]=string.Join("|",Core.Manager.LocalPort,key,assets?1:0,scripts?1:0,interval,Folder);
+                start.EnvironmentVariables[Ticket]=string.Join("|",Core.Manager.LocalPort,key,assets?1:0,scripts?1:0,LocalIntervalMs,Folder);
             }
             else start.EnvironmentVariables[Ticket]="open";
             child=Process.Start(start) ?? throw new IOException("Unity did not start.");
@@ -174,7 +173,7 @@ internal static class PavXLocalTest
         var parts=request.Split(new[]{'|'},6);
         if (parts.Length!=6 || !string.Equals(parts[5],Root,StringComparison.OrdinalIgnoreCase) ||
             !int.TryParse(parts[0],out int port) || port<1 || port>65535 || parts[1].Length!=44 ||
-            !int.TryParse(parts[4],out int ms) || ms<5 || ms>100) return;
+            !int.TryParse(parts[4],out int ms) || ms<1 || ms>100) return;
         if (SceneManager.sceneCount!=1 || SceneManager.GetActiveScene().isDirty || PrefabStageUtility.GetCurrentPrefabStage()!=null)
             throw new InvalidOperationException("Client has unsaved changes or multiple scenes. Save, close and relaunch the client.");
         SetOptions(parts[2]=="1",parts[3]=="1");
