@@ -2,26 +2,26 @@
 
 Edit Unity scenes together in real time. Host a session, lock objects by selecting them, and give teammates view-only access.
 
-**0.2.0-alpha.1** · Unity 2021.3 LTS · Scene protocol 6 · Project protocol 2
+**0.3.0-alpha.1** · Unity 6.7 LTS (6000.7+) · Scene protocol 7 · Project protocol 2
 
 > ⚠️ Use a copy of your project on a trusted LAN or VPN. Packets are authenticated but unencrypted. Enable automatic asset imports and MonoBehaviour edits only for trusted teammates.
 
 ## 📦 Installation
 
-**From disk** — In **Window → Package Manager → + → Add package from disk**, select the package’s root `package.json`.
+**From disk** — In **Window → Package Management → Package Manager → + → Install package from disk**, select the package’s root `package.json`.
 
-**From Git** — Once the tags are published, choose **Add package from git URL** and paste one URL below. Unity must be able to run Git.
+**From Git** — Once the tags are published, choose **Install package from git URL** and paste one URL below. Unity must be able to run Git.
 
 **Default** · Includes LiteNetLib 2.1.2 for the Editor.
 
 ```text
-https://github.com/PavlikHTP/PavXNetwork.git#v0.2.0-alpha.1
+https://github.com/PavlikHTP/PavXNetwork.git#v0.3.0-alpha.1
 ```
 
 **External** · Choose this if you already have LiteNetLib 2.1.2 for .NET Standard 2.1 installed, for example via NuGetForUnity.
 
 ```text
-https://github.com/PavlikHTP/PavXNetwork.git#v0.2.0-alpha.1-external
+https://github.com/PavlikHTP/PavXNetwork.git#v0.3.0-alpha.1-external
 ```
 
 Install only one variant. If upgrading from an `Assets` installation, commit your project first, then remove the old PavXNetwork scripts. Script GUIDs are preserved.
@@ -36,11 +36,39 @@ Open **PavX → Network Control → Session**. Select **Host** or **Join**. Use 
 | Scene + Assets | Live edits plus supported models, textures, materials, audio, animations and prefabs in `Assets/PavXShared`. No source code or DLL imports. |
 | Full Project Sync | A separate, one-time copy of saved files under `Assets`, `Packages` and `ProjectSettings`, including scripts, plug-ins and shaders. |
 
+### Editor controls
+
+- **Session** saves profiles automatically and tracks live imports or project transfers.
+- **People** lets you follow a peer. Hosts can share their view, change guest roles or disconnect guests. Right-click a name for actions.
+- **Health** checks the active scene for missing scripts, empty material slots and shader issues. On a connected client it also compares Unity versions, pipelines, packages, layers, sync options and scene structure against the host. This check does not compare every property or file.
+- **Activity** filters logs and copies the visible entries. Right-click an entry to copy one line.
+
+The **PavX** toolbar button opens the window. Enable the **PavX Network** overlay in Scene View for quick access to connected peers. Colored outlines and Hierarchy badges show who holds each lock.
+
+### Test with two editors
+
+Save the scene and leave Play Mode. Choose **PavX → Host + Open Second Editor** or click **Host + Open Second Editor** on the **Session** tab. Confirm the destination to start a local test. For more options, open **PavX → Second Editor** or the **Test** tab in Network Control.
+
+- **Host + Open Client** starts a local session on `127.0.0.1` with an automatic port and a temporary password. A second full Unity Editor opens the copy and joins after import. Use the two checkboxes to test asset imports and installed script fields. Changes in either window can affect the host scene.
+- **Open Only** opens the second project without starting a session.
+
+The first launch copies saved files from `Assets`, `Packages` and `ProjectSettings` to a sibling folder named `<project> - PavX Client`. Unity builds a separate Library. Linked directories, caches and common secret files are skipped. External local packages, including PavX when installed from disk, can still point to the same source. The client keeps its profiles under its own `Library/PavXProfiles`.
+
+Close the client before starting another test. Reopening keeps its files and imports. Use **New copy…** for a fresh snapshot after changes to scripts, packages or settings. Older copies stay on disk. Ending a session leaves both editors open.
+
 ### Live sessions
 
 Save your work, open one scene in Edit Mode and match package versions, scripts, render pipelines and layers. Select **Start host** and **Join session**. Missing tags used by host objects are added to the client project and persist after disconnect. Enable MonoBehaviour field sync only with trusted users.
 
 Selection locks objects. **People** shows latency, following and host controls. Use **Activity** to filter warnings or copy the log. Apply prefab changes from **PavX → Prefab** on the host.
+
+### Inspector sync
+
+Enable **Sync installed MonoBehaviour fields** on both ends. Nested fields, arrays and dictionaries travel together. Unity 6.7 requires `[SerializeField]` on dictionaries, including public ones. Resolve empty or duplicate keys before syncing. A group can contain up to 2,048 properties across 32 levels and 48,000 encoded bytes. Larger groups produce a warning in **Activity**.
+
+Managed references require matching concrete types. UnityEvent sync only updates scalar arguments of existing listeners with the same target, method and mode.
+
+On a client, **Health → Request fresh host snapshot** backs up the current scene and requests the host's version, including another attempt to import supported dependencies in **Scene + Assets**. Install missing scripts, packages and shaders separately.
 
 ### Full project transfer
 

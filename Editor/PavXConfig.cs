@@ -4,7 +4,8 @@ using UnityEditor;
 using System.Collections.Generic;
 
 [CreateAssetMenu(fileName = "PavXConfig", menuName = "PavX/Config")]
-public class PavXConfig : ScriptableObject
+[Unity.Scripting.LifecycleManagement.AutoStaticsCleanup]
+public partial class PavXConfig : ScriptableObject
 {
     public bool AutoSyncAll = false;
     public List<SceneAsset> NetworkedScenes = new List<SceneAsset>();

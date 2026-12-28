@@ -23,16 +23,17 @@ public class PavXStructure : INetSerializable
     public void Deserialize(NetDataReader r) { Id=r.GetString(); Types=r.GetStringArray(); }
 }
 
+[Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
 public static class PavXSession
 {
     // Host uses -1. Only the server changes ownership.
     static readonly Dictionary<string,int> owners = new Dictionary<string,int>();
-    static readonly Dictionary<int,List<Entry>> entries = new Dictionary<int,List<Entry>>();
+    static readonly Dictionary<EntityId,List<Entry>> entries = new Dictionary<EntityId,List<Entry>>();
     public static bool Loaded;
 
     struct Entry
     {
-        public int instance;
+        public EntityId instance;
         public Type type;
         public int slot;
     }
@@ -113,12 +114,24 @@ public static class PavXSession
 
     public static void Publish()
     {
+        var groups = owners.GroupBy(pair => pair.Value).ToArray();
         foreach (var id in Core.Peers.Keys)
         {
-            var peer = Core.Manager.GetPeerById(id) as NetPeer;
-            if (peer != null) Core.SendToPeer(peer, new SelectionMessage {
-                GlobalIds = owners.Where(x => x.Value != id).Select(x => x.Key).ToArray()
-            });
+            if (Core.Manager.GetPeerById(id) is not NetPeer peer) continue;
+            bool first = true;
+            foreach (var group in groups)
+            {
+                if (group.Key == id) continue;
+                var info = group.Key == -1 ? Core.LocalUser :
+                    Core.Peers.TryGetValue(group.Key, out var owner) ? owner.Info : null;
+                if (info == null) continue;
+                Core.SendToPeer(peer, new SelectionMessage {
+                    Reset=first, Owner=group.Key, Nick=info.Nick, Active=info.IsActive,
+                    R=info.R, G=info.G, B=info.B, GlobalIds=group.Select(x=>x.Key).ToArray()
+                });
+                first=false;
+            }
+            if (first) Core.SendToPeer(peer,new SelectionMessage {Reset=true,GlobalIds=Array.Empty<string>()});
         }
     }
 
@@ -155,7 +168,7 @@ public static class PavXSession
     public static void Remember(GameObject go, bool notify = false)
     {
         if (!go || !GlobalIdManager.IsRegistered(go)) return;
-        var key = go.GetInstanceID();
+        var key = go.GetEntityId();
         var next = new List<Entry>();
         var counts = new Dictionary<Type,int>();
         foreach (var c in go.GetComponents<Component>())
@@ -163,14 +176,14 @@ public static class PavXSession
             if (!c || c is Transform || c is PavXIdentity) continue;
             var type = c.GetType();
             counts.TryGetValue(type,out int n);
-            next.Add(new Entry{instance=c.GetInstanceID(),type=type,slot=n});
+            next.Add(new Entry{instance=c.GetEntityId(),type=type,slot=n});
             counts[type] = n+1;
         }
         entries.TryGetValue(key,out var old);
         entries[key] = next;
         if (!notify || old == null) return;
         var id = GlobalIdManager.GetId(go,Core.LocalUser.Nick);
-        var remaining = new HashSet<int>(next.Select(e=>e.instance));
+        var remaining = new HashSet<EntityId>(next.Select(e=>e.instance));
         // Remove high slots first so earlier indices stay valid.
         for(int i=old.Count-1;i>=0;i--)
         {
@@ -181,7 +194,7 @@ public static class PavXSession
                 Action=ComponentActionMessage.ComponentAction.Remove
             });
         }
-        var previous = new HashSet<int>(old.Select(e=>e.instance));
+        var previous = new HashSet<EntityId>(old.Select(e=>e.instance));
         if (next.Any(e=>!previous.Contains(e.instance)))
             PavXComponentManager.SyncAllComponents(go);
     }
@@ -193,7 +206,7 @@ public static class PavXSession
         {
             if (stream.GetEventType(i)!=ObjectChangeKind.ChangeGameObjectStructure) continue;
             stream.GetChangeGameObjectStructureEvent(i,out var change);
-            Remember(EditorUtility.InstanceIDToObject(change.instanceId) as GameObject,true);
+            Remember(EditorUtility.EntityIdToObject(change.entityId) as GameObject,true);
         }
     }
 }

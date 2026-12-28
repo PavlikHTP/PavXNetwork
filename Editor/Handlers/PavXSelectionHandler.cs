@@ -3,15 +3,33 @@ using UnityEditor;
 using UnityEngine;
 using System.Collections.Generic;
 
+[Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
 public static class PavXSelectionHandler
 {
-    private static Dictionary<int, HashSet<int>> _peerInstanceIDCache = new Dictionary<int, HashSet<int>>();
-    private static readonly HashSet<int> _lastSelectionHash = new HashSet<int>();
+    private static Dictionary<int, HashSet<EntityId>> _peerSelections = new Dictionary<int, HashSet<EntityId>>();
+    private static readonly HashSet<EntityId> _lastSelectionHash = new HashSet<EntityId>();
     private static bool _isProcessingSelection;
+    static readonly Dictionary<int,PavXPeerData> owners = new();
+    static bool FindOwner(int id, out PavXPeerData owner) =>
+        (PavXNetworkCore.IsServer ? PavXNetworkCore.Peers : owners).TryGetValue(id, out owner);
+
+    internal static void FromHost(SelectionMessage message)
+    {
+        if (message.Reset) { owners.Clear(); _peerSelections.Clear(); }
+        if (message.GlobalIds.Length == 0 || owners.Count >= 33 || string.IsNullOrEmpty(message.Nick) ||
+            message.Nick.Length > 30 || !PavXGuard.Finite(message.R,message.G,message.B)) return;
+        owners[message.Owner] = new PavXPeerData(message.Owner,new UserInfoMessage {
+            Nick=message.Nick, R=message.R, G=message.G, B=message.B, IsActive=message.Active
+        });
+        UpdateRemoteSelection(message.Owner,message.GlobalIds);
+    }
 
     public static void Clear()
     {
-        _peerInstanceIDCache.Clear();
+        _isProcessingSelection = false;
+        _peerSelections.Clear();
+        owners.Clear();
+        PavXOutline.Release();
         _lastSelectionHash.Clear();
     }
 
@@ -19,28 +37,28 @@ public static class PavXSelectionHandler
     {
         if (globalIds == null || globalIds.Length == 0)
         {
-            _peerInstanceIDCache.Remove(peerId);
+            _peerSelections.Remove(peerId);
         }
         else
         {
-            var newRemoteSelection = new HashSet<int>();
+            var newRemoteSelection = new HashSet<EntityId>();
             foreach (string id in globalIds)
             {
                 GameObject go = GlobalIdManager.GetObject(id);
-                if (go != null) newRemoteSelection.Add(go.GetInstanceID());
+                if (go != null) newRemoteSelection.Add(go.GetEntityId());
             }
-            _peerInstanceIDCache[peerId] = newRemoteSelection;
+            _peerSelections[peerId] = newRemoteSelection;
         }
     }
 
-    public static bool IsObjectLocked(int instanceID, out PavXPeerData owner)
+    public static bool IsObjectLocked(EntityId entityId, out PavXPeerData owner)
     {
         owner = null;
-        foreach (var cache in _peerInstanceIDCache)
+        foreach (var cache in _peerSelections)
         {
-            if (cache.Value.Contains(instanceID))
+            if (cache.Value.Contains(entityId))
             {
-                if (PavXNetworkCore.Peers.TryGetValue(cache.Key, out var data))
+                if (FindOwner(cache.Key, out var data))
                 {
                     owner = data;
                     return true;
@@ -54,9 +72,11 @@ public static class PavXSelectionHandler
     {
         if (!PavXNetworkCore.Ready || _isProcessingSelection) return;
 
+        var session = PavXNetworkCore.Manager;
         _isProcessingSelection = true;
         EditorApplication.delayCall += () =>
         {
+            if (PavXNetworkCore.Manager != session) return;
             _isProcessingSelection = false;
             if (!PavXNetworkCore.Ready) return;
             foreach(var selected in Selection.gameObjects)
@@ -71,9 +91,10 @@ public static class PavXSelectionHandler
                 if (obj is GameObject go)
                 {
                     if (go.scene!=PavXRecovery.Live || go.name.StartsWith(PavXTags.RemoteCameraPrefix)) continue;
-                    if (IsObjectLocked(go.GetInstanceID(), out _)) continue;
+                    if (IsObjectLocked(go.GetEntityId(), out _)) continue;
                     string id = GlobalIdManager.GetId(go, PavXNetworkCore.LocalUser.Nick);
                     if (!string.IsNullOrEmpty(id)) selectedIds.Add(id);
+                    if (selectedIds.Count == 2048) break;
                 }
             }
             PavXNetworkCore.SendMessage(new SelectionMessage { GlobalIds = selectedIds.ToArray() });
@@ -89,7 +110,7 @@ public static class PavXSelectionHandler
         }
         foreach (var obj in currentSelection)
         {
-            if (!_lastSelectionHash.Contains(obj.GetInstanceID()))
+            if (!_lastSelectionHash.Contains(obj.GetEntityId()))
             {
                 UpdateHash(currentSelection);
                 return false;
@@ -101,55 +122,29 @@ public static class PavXSelectionHandler
     private static void UpdateHash(Object[] selection)
     {
         _lastSelectionHash.Clear();
-        foreach (var obj in selection) _lastSelectionHash.Add(obj.GetInstanceID());
+        foreach (var obj in selection) _lastSelectionHash.Add(obj.GetEntityId());
     }
 
-    public static void DrawSceneLocks()
+    public static void DrawSceneLocks(Camera camera)
     {
-        foreach (var cache in _peerInstanceIDCache)
+        if (Event.current.type != EventType.Repaint || !camera || _peerSelections.Count == 0) return;
+        using (new Handles.DrawingScope(Color.white, Matrix4x4.identity))
         {
-            foreach (int instId in cache.Value)
-            {
-                GameObject target = EditorUtility.InstanceIDToObject(instId) as GameObject;
-                if (target == null) continue;
-
-                Color pColor = new Color(0.5f, 0.5f, 0.5f, 0.15f);
-                string pNick = "Unknown";
-                if (PavXNetworkCore.Peers.TryGetValue(cache.Key, out var data))
-                {
-                    pColor = new Color(data.Info.R, data.Info.G, data.Info.B, data.Info.IsActive ? 1f : 0.3f);
-                    pNick = data.Info.Nick;
-                }
-
-                MeshFilter mf = target.GetComponent<MeshFilter>();
-                Handles.color = pColor;
-                Handles.matrix = target.transform.localToWorldMatrix;
-                Vector3 center = (mf != null && mf.sharedMesh != null) ? mf.sharedMesh.bounds.center : Vector3.zero;
-                Vector3 size = (mf != null && mf.sharedMesh != null) ? mf.sharedMesh.bounds.size : Vector3.one;
-                for (int i = 0; i < 3; i++) Handles.DrawWireCube(center, size * (1f + i * 0.015f));
-                Handles.matrix = Matrix4x4.identity;
-                GUIStyle s = new GUIStyle { fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
-                s.normal.textColor = pColor;
-                Handles.Label(target.transform.position + Vector3.up * 0.3f, $"LOCKED BY {pNick.ToUpper()}", s);
-            }
+            foreach (var cache in _peerSelections)
+                if (FindOwner(cache.Key, out var peer) && peer.Info != null)
+                    PavXOutline.Draw(camera, cache.Value, peer.Info);
         }
     }
 
-    public static void DrawHierarchyIcons(int instanceID, Rect selectionRect)
+    public static void DrawHierarchyIcons(EntityId entity, Rect rect)
     {
-        foreach (var cache in _peerInstanceIDCache)
-        {
-            if (cache.Value.Contains(instanceID))
-            {
-                if (PavXNetworkCore.Peers.TryGetValue(cache.Key, out var data))
-                {
-                    Rect dotRect = new Rect(selectionRect.xMax - 15, selectionRect.y + 4, 8, 8);
-                    GUI.color = new Color(data.Info.R, data.Info.G, data.Info.B, data.Info.IsActive ? 1f : 0.4f);
-                    GUI.DrawTexture(dotRect, EditorGUIUtility.whiteTexture);
-                    GUI.color = Color.white;
-                }
-            }
-        }
+        if (!IsObjectLocked(entity, out var owner) || owner.Info == null) return;
+        var info = owner.Info;
+        var icon = EditorGUIUtility.IconContent("LockIcon-On");
+        var area = new Rect(rect.xMax - 23, rect.y, 22, rect.height);
+        EditorGUI.DrawRect(new Rect(area.x, area.y+1, 3, area.height-2),
+            new Color(info.R,info.G,info.B,info.IsActive ? 1f : .45f));
+        GUI.Label(area, new GUIContent(icon.image, "Locked by " + info.Nick), GUIStyle.none);
     }
 }
 #endif

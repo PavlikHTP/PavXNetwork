@@ -9,6 +9,8 @@ using System;
 using Object = UnityEngine.Object;
 
 [InitializeOnLoad]
+// Session state is cleared together in Stop before Play Mode or assembly reload.
+[Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
 public static class PavXNetworkCore
 {
     public static NetManager Manager;
@@ -33,7 +35,7 @@ public static class PavXNetworkCore
     public static UserInfoMessage LocalUser = new UserInfoMessage
         { Nick = "User", R = 1f, G = 1f, B = 1f, IsActive = true };
 
-    public static Vector2 UI_Position = new Vector2(10, 10);
+
     public const float LerpSpeed = 0.15f;
 
     static PavXNetworkCore()
@@ -43,7 +45,7 @@ public static class PavXNetworkCore
         EditorApplication.playModeStateChanged += state => { if(state==PlayModeStateChange.ExitingEditMode)Stop(); };
         EditorApplication.update += EditorUpdate;
         SceneView.duringSceneGui += OnSceneGUI;
-        EditorApplication.hierarchyWindowItemOnGUI += OnHierarchyGUI;
+        EditorApplication.hierarchyWindowItemByEntityIdOnGUI += OnHierarchyGUI;
         Selection.selectionChanged += PavXSelectionHandler.HandleSelectionChange;
         ObjectChangeEvents.changesPublished += PavXHierarchyManager.Track;
         Undo.postprocessModifications += PavXComponentManager.OnUndoRedoPerformed;
@@ -56,7 +58,7 @@ public static class PavXNetworkCore
     [InitializeOnLoadMethod]
     private static void Cleanup() => Stop();
 
-    public static void StartHost(int port, string password, string nick, Color col, int maxPlayers, int interval)
+    public static void StartHost(int port, string password, string nick, Color col, int maxPlayers, int interval, bool localOnly=false)
     {
         if(PavXProject.Active || !Credentials(password,nick))return;
         Stop();
@@ -67,11 +69,11 @@ public static class PavXNetworkCore
         SyncIntervalMs = interval;
         LocalUser = new UserInfoMessage { Nick = nick, R = col.r, G = col.g, B = col.b, IsActive = true };
         Init();
-        if (Manager.Start(port))
+        if (StartTransport(port,localOnly))
         {
             PavXHierarchyManager.RefreshCache();
             PavXSelectionHandler.HandleSelectionChange();
-            PavXLogManager.Log($"[SYS] Host started on {port}. Max: {MaxPeers}", NetLogType.Success);
+            PavXLogManager.Log($"[SYS] Host started on {Manager.LocalPort}. Max: {MaxPeers}", NetLogType.Success);
         }
         else PavXLogManager.Log($"Cannot host on UDP port {port}.",NetLogType.Error);
     }
@@ -98,7 +100,7 @@ public static class PavXNetworkCore
         JoinSavedScene(ip,port,password,nick,col,interval);
     }
 
-    internal static void JoinSavedScene(string ip,int port,string password,string nick,Color col,int interval)
+    internal static void JoinSavedScene(string ip,int port,string password,string nick,Color col,int interval,bool localOnly=false)
     {
         if(HasDirtyScenes() || !Credentials(password,nick))return;
         Stop();
@@ -112,11 +114,18 @@ public static class PavXNetworkCore
         
         Init();
 
-        if (Manager.Start(0))
+        if (StartTransport(0,localOnly))
         {
             Dial(ip,port);
         }
         else PavXLogManager.Log("Cannot start the UDP client.",NetLogType.Error);
+    }
+
+    static bool StartTransport(int port,bool localOnly)
+    {
+        if (!localOnly) return Manager.Start(port);
+        Manager.ReuseAddress=false;
+        return Manager.Start(System.Net.IPAddress.Loopback,System.Net.IPAddress.IPv6Loopback,port);
     }
 
     static bool Credentials(string password,string nick)
@@ -132,16 +141,17 @@ public static class PavXNetworkCore
 
     public static void Dial(string ip,int port)
     {
-        Manager.Connect(ip,port,"PavX-6");
+        Manager.Connect(ip,port,"PavX-7");
         PavXLogManager.Log($"[SYS] Connecting to {ip}:{port}...");
     }
 
     public static void Stop()
     {
         stopping=true;
+        PavXLocalTest.EndSession();
         PavXRecovery.Stop();
         PavXAssets.Reset();
-        PavXGuard.Reset(); rejectionLogs.Clear();
+        PavXHealth.Reset(); PavXGuard.Reset(); rejectionLogs.Clear();
         SessionPassword="";
         wire=null;
         if (Manager != null && Manager.IsRunning)
@@ -150,6 +160,12 @@ public static class PavXNetworkCore
             PavXLogManager.Log("[SYS] Network manager stopped.", NetLogType.Warning);
         }
 
+        Manager = null;
+        _listener = null;
+        _processor = null;
+        _lastActiveState = true;
+        IsApplyingRemoteChange = IsInternalHierarchyChange = false;
+        nextSweep = nextCamera = 0;
         IsServer = false;
         FollowId = -2;
 
@@ -248,7 +264,7 @@ public static class PavXNetworkCore
             UpdateTime = SyncIntervalMs,
             ReuseAddress = true
         };
-        _processor = new NetPacketProcessor();
+        _processor = new NetPacketProcessor(48000);
 
         _processor.RegisterNestedType(() => new CameraMessage());
         _processor.RegisterNestedType(() => new SelectionMessage());
@@ -265,7 +281,7 @@ public static class PavXNetworkCore
         _listener.ConnectionRequestEvent += request =>
         {
             if(!IsServer || Manager.ConnectedPeersCount>=MaxPeers) {request.Reject();return;}
-            request.AcceptIfKey("PavX-6");
+            request.AcceptIfKey("PavX-7");
         };
         wire=new PavXWire(IsServer,SessionPassword,peer =>
         {
@@ -280,7 +296,7 @@ public static class PavXNetworkCore
                 GlobalIdManager.Reset();
                 PavXHierarchyManager.Clear();
                 PavXSession.Reset();
-                PavXGuard.Reset(); rejectionLogs.Clear();
+                PavXHealth.Reset(); PavXGuard.Reset(); rejectionLogs.Clear();
             }
             else if(PavXGuard.GuestsReadOnly) PavXGuard.ReadOnly.Add(peer.Id);
             var initialData = new PavXPeerData(peer.Id, new UserInfoMessage { Nick = "Connecting..." });
@@ -307,6 +323,7 @@ public static class PavXNetworkCore
             wire.Close(peer);
             PavXAssets.Close(peer);
             PavXGuard.Disconnect(peer.Id);
+            PavXHealth.Close(peer.Id);
             if(!IsServer)PavXRecovery.Lost(info.Reason==DisconnectReason.RemoteConnectionClose && info.AdditionalData!=null && info.AdditionalData.AvailableBytes>0);
             if (Peers.TryGetValue(peer.Id, out var data))
             {
@@ -314,7 +331,7 @@ public static class PavXNetworkCore
                 Peers.Remove(peer.Id);
                 PavXSelectionHandler.UpdateRemoteSelection(peer.Id,Array.Empty<string>());
                 if (IsServer) PavXSession.Select(peer.Id,Array.Empty<string>());
-                else PavXSession.Reset();
+                else { PavXSelectionHandler.Clear(); PavXSession.Reset(); }
             }
 
             if (FollowId == peer.Id) FollowId = -2;
@@ -335,6 +352,7 @@ public static class PavXNetworkCore
             finally { IsApplyingRemoteChange = false; }
         });
 
+        _processor.SubscribeReusable<PavXHealthMessage,NetPeer>(PavXHealth.Receive);
         _processor.SubscribeReusable<PavXLoaded,NetPeer>((msg,peer) =>
         {
             if (IsServer || PavXSession.Loaded) return;
@@ -371,9 +389,9 @@ public static class PavXNetworkCore
         {
             if (!Peers.TryGetValue(peer.Id, out var data)) return;
 
-            if(msg.GlobalIds==null||(IsServer && msg.GlobalIds.Length>2048)||PavXGuard.ReadOnly.Contains(peer.Id))return;
+            if(msg.GlobalIds==null||msg.GlobalIds.Length>2048||PavXGuard.ReadOnly.Contains(peer.Id))return;
             if (IsServer) PavXSession.Select(peer.Id, msg.GlobalIds);
-            else PavXSelectionHandler.UpdateRemoteSelection(peer.Id, msg.GlobalIds);
+            else PavXSelectionHandler.FromHost(msg);
 
             var currentLocalObjects = Selection.objects;
             var nextLocalSelection = new List<UnityEngine.Object>();
@@ -381,7 +399,7 @@ public static class PavXNetworkCore
 
             foreach (var obj in currentLocalObjects)
             {
-                if (obj is GameObject go && PavXSelectionHandler.IsObjectLocked(go.GetInstanceID(), out _))
+                if (obj is GameObject go && PavXSelectionHandler.IsObjectLocked(go.GetEntityId(), out _))
                 {
                     changed = true;
                     continue;
@@ -569,7 +587,7 @@ public static class PavXNetworkCore
             IsInternalHierarchyChange = true;
             try
             {
-                SerializedObject so = new SerializedObject(comp);
+                using var so = new SerializedObject(comp);
                 SerializedProperty prop = so.FindProperty(msg.PropertyPath);
                 if(!PavXGuard.Field(prop))return;
                 {
@@ -579,7 +597,7 @@ public static class PavXNetworkCore
                     EditorUtility.SetDirty(comp);
                 }
             }
-            catch (Exception e) { Debug.LogWarning(e.Message); return; }
+            catch (Exception e) { PavXLogManager.Log($"[FIELD] {msg.PropertyPath} skipped. {e.Message}",NetLogType.Warning); return; }
             finally
             {
                 IsInternalHierarchyChange = false;
@@ -698,8 +716,10 @@ public static class PavXNetworkCore
     {
         if (!Ready || IsInternalHierarchyChange || IsApplyingRemoteChange) return;
         
-        EditorApplication.delayCall += () => 
+        var session = Manager;
+        EditorApplication.delayCall += () =>
         {
+            if (!Ready || Manager != session) return;
             foreach(var selected in Selection.gameObjects)PavXHierarchyManager.Mark(selected);
             PavXHierarchyManager.CheckHierarchyChanges();
             
@@ -722,11 +742,11 @@ public static class PavXNetworkCore
         PavXHierarchyManager.Schedule();
     }
     
-    private static void OnHierarchyGUI(int instanceID, Rect selectionRect)
+    private static void OnHierarchyGUI(EntityId entityId, Rect selectionRect)
     {
         if (!Ready) return;
 
-        if (PavXSelectionHandler.IsObjectLocked(instanceID, out _))
+        if (PavXSelectionHandler.IsObjectLocked(entityId, out _))
         {
             Event e = Event.current;
             if (e.type == EventType.MouseDown && selectionRect.Contains(e.mousePosition))
@@ -735,7 +755,7 @@ public static class PavXNetworkCore
             }
         }
 
-        PavXSelectionHandler.DrawHierarchyIcons(instanceID, selectionRect);
+        PavXSelectionHandler.DrawHierarchyIcons(entityId, selectionRect);
     }
 
     private static void OnSceneGUI(SceneView sceneView)
@@ -750,7 +770,7 @@ public static class PavXNetworkCore
             {
                 if (go == null) continue;
 
-                int instId = go.GetInstanceID();
+                EntityId instId = go.GetEntityId();
                 if (PavXSelectionHandler.IsObjectLocked(instId, out _)) continue;
 
                 var t = go.transform;
@@ -778,38 +798,7 @@ public static class PavXNetworkCore
             }
         }
 
-        Handles.BeginGUI();
-        int userCount = Peers.Count + 1;
-        float listHeight = 35 + (userCount * 22);
-        GUI.backgroundColor = new Color(0.1f, 0.1f, 0.1f, 0.7f);
-        GUILayout.BeginArea(new Rect(UI_Position.x, UI_Position.y, 310, listHeight), EditorStyles.helpBox);
-        GUILayout.Label("NETWORK USERS", EditorStyles.boldLabel);
-        DrawUserRow(-1, LocalUser.Nick, 0, IsServer, LocalUser.IsActive);
-        foreach (var peerKvp in Peers)
-        {
-            var peer = Manager.GetPeerById(peerKvp.Key);
-            DrawUserRow(peerKvp.Key, peerKvp.Value.Info.Nick, peer != null ? peer.Ping : 0, false,
-                peerKvp.Value.Info.IsActive);
-        }
-
-        GUILayout.EndArea();
-
-        var camTransform = sceneView.camera.transform;
-        GUILayout.BeginArea(new Rect(UI_Position.x, UI_Position.y + listHeight + 2, 310, 38), EditorStyles.helpBox);
-        GUIStyle sStyle = new GUIStyle(EditorStyles.miniLabel) { fontSize = 9, richText = true };
-        sStyle.normal.textColor = Color.cyan;
-        EditorGUILayout.BeginVertical();
-        GUILayout.Label(
-            $"<b>POS:</b> {camTransform.position.x:F3}, {camTransform.position.y:F3}, {camTransform.position.z:F3}",
-            sStyle);
-        GUILayout.Label(
-            $"<b>ROT:</b> {camTransform.rotation.eulerAngles.x:F2}, {camTransform.rotation.eulerAngles.y:F2}, {camTransform.rotation.eulerAngles.z:F2}",
-            sStyle);
-        EditorGUILayout.EndVertical();
-        GUILayout.EndArea();
-        GUI.backgroundColor = Color.white;
-        Handles.EndGUI();
-
+        PavXSelectionHandler.DrawSceneLocks(sceneView.camera);
         foreach (PavXPingData ping in PavXAvatarManager.ActivePings)
         {
             Color c = Color.white;
@@ -840,70 +829,9 @@ public static class PavXNetworkCore
             Handles.Label(data.Avatar.transform.position + Vector3.up * 0.2f, ui.Nick.ToUpper(), nameStyle);
         }
 
-        PavXSelectionHandler.DrawSceneLocks();
     }
 
-    private static void DrawUserRow(int id, string nick, int ping, bool isHostRow, bool isActive)
-    {
-        if (Event.current.type == EventType.MouseDown &&
-            GUILayoutUtility.GetLastRect().Contains(Event.current.mousePosition))
-        {
-            if (Event.current.clickCount == 2 && id != -1)
-            {
-                if (Peers.TryGetValue(id, out var data) && data.Avatar != null)
-                {
-                    SceneView.lastActiveSceneView.LookAt(data.Avatar.transform.position);
-                }
-            }
-        }
-
-        EditorGUILayout.BeginHorizontal();
-
-        GUIStyle pStyle = new GUIStyle(EditorStyles.miniLabel);
-        pStyle.normal.textColor = ping < 50 ? Color.green : (ping < 150 ? Color.yellow : Color.red);
-        if (id == -1) pStyle.normal.textColor = Color.green;
-
-        string role = (id == -1 && IsServer) || isHostRow ? "HOST" : "USER";
-        string displayName = id == -1 ? $"[YOU] {nick}" : $"{nick}";
-        if (!isActive) displayName += " [AFK]";
-
-        GUILayout.Label(displayName, EditorStyles.miniLabel, GUILayout.ExpandWidth(false));
-        GUILayout.Space(5);
-        GUILayout.Label(id == -1 ? "0ms" : $"{ping}ms", pStyle, GUILayout.ExpandWidth(false));
-        GUILayout.Space(10);
-        GUILayout.Label($"[{role}]", EditorStyles.miniLabel, GUILayout.ExpandWidth(false));
-
-        GUILayout.FlexibleSpace();
-
-        if (id != -1)
-        {
-            GUI.color = FollowId == id ? Color.cyan : Color.white;
-            if (GUILayout.Button("EYE", EditorStyles.miniButtonLeft, GUILayout.Width(35)))
-                FollowId = (FollowId == id) ? -2 : id;
-            GUI.color = Color.white;
-
-            if (IsServer)
-            {
-                if (GUILayout.Button("MENU", EditorStyles.miniButtonRight, GUILayout.Width(45)))
-                {
-                    GenericMenu menu = new GenericMenu();
-                    menu.AddItem(new GUIContent("Teleport Peer to Me"), false, () => SendTeleport(id));
-                    menu.AddItem(new GUIContent("Look at Peer"), false, () =>
-                    {
-                        if (Peers.TryGetValue(id, out var data) && data.Avatar != null)
-                            SceneView.lastActiveSceneView.LookAt(data.Avatar.transform.position);
-                    });
-                    menu.AddSeparator("");
-                    menu.AddItem(new GUIContent("Kick Player"), false, () => KickPeer(id));
-                    menu.ShowAsContext();
-                }
-            }
-        }
-
-        EditorGUILayout.EndHorizontal();
-    }
-
-    private static void SendTeleport(int peerId)
+    internal static void SendTeleport(int peerId)
     {
         if (SceneView.lastActiveSceneView == null) return;
         var peer = Manager.GetPeerById(peerId) as NetPeer;
@@ -944,7 +872,7 @@ public static class PavXNetworkCore
             {
                 if (obj is GameObject go)
                 {
-                    if (PavXSelectionHandler.IsObjectLocked(go.GetInstanceID(), out _))
+                    if (PavXSelectionHandler.IsObjectLocked(go.GetEntityId(), out _))
                     {
                         changed = true;
                         continue;

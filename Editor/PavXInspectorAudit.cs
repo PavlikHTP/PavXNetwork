@@ -15,7 +15,7 @@ public static class PavXInspectorAudit
             return;
         }
         int ok = 0, skipped = 0, failed = 0;
-        var processor = new NetPacketProcessor();
+        var processor = new NetPacketProcessor(48000);
         ComponentUpdateMessage received = null;
         processor.SubscribeReusable<ComponentUpdateMessage>(m => received = m);
         var writer = new NetDataWriter();
@@ -26,9 +26,12 @@ public static class PavXInspectorAudit
             using (var scratch = new SerializedObject(comp))
             {
                 var p = source.GetIterator();
-                while (p.NextVisible(true))
+                bool enter = true;
+                var seen = new System.Collections.Generic.HashSet<long>();
+                while (p.NextVisible(enter))
                 {
-                    if (p.propertyPath == "m_Script" || p.propertyType == SerializedPropertyType.Generic) continue;
+                    enter = !PavXFieldTree.Group(p) && PavXFieldTree.Descend(p, seen);
+                    if (p.propertyPath == "m_Script" || (p.propertyType == SerializedPropertyType.Generic && !PavXFieldTree.Group(p))) continue;
                     string label = comp.name + "/" + comp.GetType().Name + "." + p.propertyPath;
                     try
                     {

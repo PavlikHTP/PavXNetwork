@@ -3,6 +3,7 @@ using UnityEditor;
 using UnityEngine;
 using System.Collections.Generic;
 
+[Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
 public static class PavXAvatarManager
 {
     public static List<PavXPingData> ActivePings = new List<PavXPingData>();
@@ -15,12 +16,15 @@ public static class PavXAvatarManager
 
         if (peerData.Avatar == null)
         {
+            peerData.DestroyAvatar();
             var av = GameObject.CreatePrimitive(PrimitiveType.Sphere);
             av.name = $"{PavXTags.RemoteCameraPrefix}_{id}";
             av.hideFlags = HideFlags.HideAndDontSave;
             peerData.SetAvatar(av);
 
             var mat = new Material(Shader.Find("Hidden/Internal-Colored"));
+            mat.hideFlags = HideFlags.HideAndDontSave;
+            peerData.AvatarMaterial = mat;
             peerData.AvatarRenderer.sharedMaterial = mat;
 
             av.transform.localScale = Vector3.one * 0.2f;

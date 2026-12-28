@@ -1,9 +1,9 @@
 {
   "name": "com.pavx.network",
-  "version": "0.2.0-alpha.1",
+  "version": "0.3.0-alpha.1",
   "displayName": "PavX Network",
   "description": "Live multi-user scene editing for Unity. Host a session, share scene changes and manage object locks.",
-  "unity": "2021.3",
+  "unity": "6000.7",
   "license": "SEE LICENSE IN LICENSE.md",
   "author": {
     "name": "PavX"
@@ -14,6 +14,7 @@
     "editor"
   ],
   "dependencies": {
+    "com.unity.modules.uielements": "1.0.0",
     "com.unity.modules.imgui": "1.0.0",
     "com.unity.modules.physics": "1.0.0",
     "com.unity.modules.jsonserialize": "1.0.0"

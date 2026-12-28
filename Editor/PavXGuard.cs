@@ -7,6 +7,7 @@ using UnityEngine;
 using LiteNetLib;
 using Core=PavXNetworkCore;
 
+[Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
 public static class PavXGuard
 {
     public static bool AllowScripts;

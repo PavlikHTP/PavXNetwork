@@ -10,6 +10,7 @@ using UnityEngine;
 
 // A dedicated authenticated transfer. Project bytes never enter the running editor's import pipeline.
 [InitializeOnLoad]
+[Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
 internal static class PavXProject
 {
     static Task job;

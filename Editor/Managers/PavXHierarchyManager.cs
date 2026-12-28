@@ -3,13 +3,14 @@ using UnityEditor;
 using UnityEngine;
 using System.Collections.Generic;
 
+[Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
 public static class PavXHierarchyManager
 {
     private static HashSet<string> _knownHierarchyIds = new HashSet<string>();
     private static Dictionary<string, (string parentId, int index)> _hierarchyStateCache = new Dictionary<string, (string, int)>();
     public static int Count => _knownHierarchyIds.Count;
-    static readonly HashSet<int> dirty = new HashSet<int>();
-    static readonly Dictionary<int,string> reverse = new Dictionary<int,string>();
+    static readonly HashSet<EntityId> dirty = new HashSet<EntityId>();
+    static readonly Dictionary<EntityId,string> reverse = new Dictionary<EntityId,string>();
     static bool queued;
     public static GameObject[] SceneObjects()
     {
@@ -33,19 +34,19 @@ public static class PavXHierarchyManager
             {
                 case ObjectChangeKind.CreateGameObjectHierarchy:
                     stream.GetCreateGameObjectHierarchyEvent(i,out var add);
-                    dirty.Add(add.instanceId);break;
+                    dirty.Add(add.entityId);break;
                 case ObjectChangeKind.DestroyGameObjectHierarchy:
                     stream.GetDestroyGameObjectHierarchyEvent(i,out var del);
-                    dirty.Add(del.instanceId);break;
+                    dirty.Add(del.entityId);break;
                 case ObjectChangeKind.ChangeGameObjectParent:
                     stream.GetChangeGameObjectParentEvent(i,out var move);
-                    dirty.Add(move.instanceId);break;
+                    dirty.Add(move.entityId);break;
                 case ObjectChangeKind.ChangeGameObjectStructureHierarchy:
                     stream.GetChangeGameObjectStructureHierarchyEvent(i,out var tree);
-                    dirty.Add(tree.instanceId);break;
+                    dirty.Add(tree.entityId);break;
                 case ObjectChangeKind.UpdatePrefabInstances:
                     stream.GetUpdatePrefabInstancesEvent(i,out var prefabs);
-                    foreach(var id in prefabs.instanceIds)dirty.Add(id);
+                    foreach(var id in prefabs.entityIds)dirty.Add(id);
                     break;
             }
         }
@@ -59,7 +60,7 @@ public static class PavXHierarchyManager
     }
     public static void Mark(GameObject go)
     {
-        if(Eligible(go))dirty.Add(go.GetInstanceID());
+        if(Eligible(go))dirty.Add(go.GetEntityId());
     }
     public static void UpdatePosition(GameObject go,string id)
     {
@@ -121,7 +122,7 @@ public static class PavXHierarchyManager
             if (go == null || go.name.StartsWith(PavXTags.RemoteCameraPrefix)) continue;
             string id = GlobalIdManager.GetId(go, PavXNetworkCore.LocalUser.Nick);
             _knownHierarchyIds.Add(id);
-            reverse[go.GetInstanceID()]=id;
+            reverse[go.GetEntityId()]=id;
             PavXSession.Remember(go);
             string pId = go.transform.parent ? GlobalIdManager.GetId(go.transform.parent.gameObject, PavXNetworkCore.LocalUser.Nick) : "";
             _hierarchyStateCache[id] = (pId, go.transform.GetSiblingIndex());
@@ -134,9 +135,9 @@ public static class PavXHierarchyManager
     if (!PavXNetworkCore.Ready || dirty.Count==0) return;
     var changed=new HashSet<GameObject>();
     var deleted=new List<string>();
-    foreach(int inst in dirty)
+    foreach(EntityId inst in dirty)
     {
-        var obj=EditorUtility.InstanceIDToObject(inst) as GameObject;
+        var obj=EditorUtility.EntityIdToObject(inst) as GameObject;
         if(Eligible(obj))
         {
             foreach(var t in obj.GetComponentsInChildren<Transform>(true))
@@ -150,7 +151,7 @@ public static class PavXHierarchyManager
         PavXNetworkCore.SendMessage(new ObjectDestroyMessage{GlobalId=id});
     if(deleted.Count!=0)
     {
-        var stale=new List<int>();
+        var stale=new List<EntityId>();
         foreach(var pair in reverse)
             if(!GlobalIdManager.GetObject(pair.Value))
             {
@@ -174,7 +175,7 @@ public static class PavXHierarchyManager
         if (_knownHierarchyIds.Add(id))
         {
             _hierarchyStateCache[id] = (currentParentId, currentIndex);
-            reverse[go.GetInstanceID()]=id;
+            reverse[go.GetEntityId()]=id;
             PavXSession.Remember(go);
             SendSpawn(go);
             created.Add(go);
@@ -246,7 +247,7 @@ private static void SendSpawn(GameObject go)
 
         _knownHierarchyIds.Add(globalId);
         _hierarchyStateCache[globalId] = (parentId ?? "", index);
-        reverse[go.GetInstanceID()]=globalId;
+        reverse[go.GetEntityId()]=globalId;
     }
     
     public static void RemoveObject(string globalId)
@@ -256,7 +257,7 @@ private static void SendSpawn(GameObject go)
         {
             foreach(var t in obj.GetComponentsInChildren<Transform>(true))
             {
-                int instId=t.gameObject.GetInstanceID();
+                EntityId instId=t.gameObject.GetEntityId();
                 if(!reverse.TryGetValue(instId,out var id))continue;
                 _knownHierarchyIds.Remove(id);_hierarchyStateCache.Remove(id);
                 reverse.Remove(instId);GlobalIdManager.ClearCache(instId);
@@ -270,6 +271,7 @@ private static void SendSpawn(GameObject go)
     {
         _knownHierarchyIds.Clear();
         _hierarchyStateCache.Clear();
+        EditorApplication.delayCall -= CheckHierarchyChanges;
         dirty.Clear();reverse.Clear();queued=false;
     }
 }

@@ -22,7 +22,9 @@ public class PavXConfigData
 
 internal static class PavXProfiles
 {
-    public static string Folder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),"PavXEngine","Configs");
+    public static string Folder => PavXLocalTest.IsClient
+        ? Path.GetFullPath(Path.Combine(Application.dataPath,"../Library/PavXProfiles"))
+        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),"PavXEngine","Configs");
     public static bool Valid(string name) =>
         !string.IsNullOrWhiteSpace(name) && name==name.Trim() && Regex.IsMatch(name,@"\A[\w -]{1,60}\z") &&
         !Regex.IsMatch(name,@"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$",RegexOptions.IgnoreCase);

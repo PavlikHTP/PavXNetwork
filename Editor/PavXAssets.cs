@@ -22,6 +22,7 @@ public class PavXFile
     public int Offset { get; set; }
     public byte[] Bytes { get; set; }
 }
+[Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
 public static class PavXAssets
 {
     public static bool Enabled;
@@ -153,6 +154,10 @@ public static class PavXAssets
         }
         return path;
     }
+    internal static void Retry(NetPeer peer)
+    {
+        if(outputs.TryGetValue(peer,out var output)) output.known.Clear();
+    }
     public static void Invalidate(string path)
     {
         foreach(var output in outputs.Values) output.known.Remove(path);
@@ -167,10 +172,18 @@ public static class PavXAssets
         if(message is ComponentUpdateMessage field && field.Value?.StartsWith("GlobalObjectId_V1-")==true &&
             GlobalObjectId.TryParse(field.Value,out var global))path=AssetDatabase.GUIDToAssetPath(global.assetGUID.ToString());
         if(message is PavXPrefab operation && operation.Op=="apply")path=AssetDatabase.GUIDToAssetPath(operation.Guid);
-        if(!string.IsNullOrEmpty(path) && !o.known.Contains(path) && Safe(path))
+        void Offer(string asset)
         {
-            foreach(var dep in AssetDatabase.GetDependencies(path,true).Where(x=>x!=path).Concat(new[]{path}))
+            if(string.IsNullOrEmpty(asset) || o.known.Contains(asset) || !Safe(asset)) return;
+            foreach(var dep in AssetDatabase.GetDependencies(asset,true).Where(x=>x!=asset).Concat(new[]{asset}))
                 if(Safe(dep) && o.known.Add(dep)) o.queue.Enqueue(dep);
+        }
+        Offer(path);
+        if(message is ComponentUpdateMessage update && update.Value?.StartsWith(PavXFieldTree.Prefix,StringComparison.Ordinal)==true)
+        {
+            try { foreach(var dep in PavXFieldTree.Dependencies(update.Value)) Offer(dep); }
+            catch(FormatException) { }
+            catch(ArgumentException) { }
         }
         if(o.offer==null && o.deferred==null && o.queue.Count==0){Core.Raw(peer,packet);return;}
         if(message is CameraMessage)return;

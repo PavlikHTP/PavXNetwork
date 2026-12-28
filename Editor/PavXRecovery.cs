@@ -8,6 +8,7 @@ using UnityEngine;
 using UnityEngine.SceneManagement;
 using Core=PavXNetworkCore;
 
+[Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
 public static class PavXRecovery
 {
     static string address;
@@ -71,7 +72,7 @@ public static class PavXRecovery
         original=live;
         if(!joined && original.isDirty) return false;
         if(joined && !Backup(original,"before-reconnect")) return false;
-        // Unity 2021 refuses an additive scene while an untitled scene is open.
+        // Give an untitled scene a temporary path before staging the host scene.
         if(string.IsNullOrEmpty(original.path))
         {
             var temp="Assets/PavX-session-"+Guid.NewGuid().ToString("N")+".unity";

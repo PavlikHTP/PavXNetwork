@@ -15,6 +15,7 @@ public static class PavXComponentManager
     HashSet<GameObject> objectsToSync = new HashSet<GameObject>();
     HashSet<GameObject> statesToSync = new HashSet<GameObject>();
 
+    var sent = new HashSet<(EntityId,string)>();
     foreach (UndoPropertyModification mod in modifications)
     {
         Object target = mod.currentValue.target;
@@ -32,15 +33,21 @@ public static class PavXComponentManager
         else if (target is Component comp && !(comp is PavXIdentity))
         {
             if (comp.gameObject.scene!=PavXRecovery.Live) continue;
-            var so = new SerializedObject(comp);
-            var field = so.FindProperty(mod.currentValue.propertyPath);
+            if (comp is MonoBehaviour && !PavXGuard.AllowScripts) continue;
+            using var so = new SerializedObject(comp);
+            string path = mod.currentValue.propertyPath;
+            if (string.IsNullOrEmpty(path)) continue;
+            int dot = path.IndexOf('.');
+            var root = dot > 0 && comp is MonoBehaviour ? so.FindProperty(path.Substring(0,dot)) : null;
+            var field = PavXFieldTree.Group(root) ? root : so.FindProperty(path);
+            if (field == null || !sent.Add((comp.GetEntityId(),field.propertyPath))) continue;
             if (!PavXGuard.Field(field)) continue;
             var value = GetValueAsString(field);
             if (value == null) continue;
             PavXNetworkCore.SendMessage(new ComponentUpdateMessage {
                 ObjectId = GlobalIdManager.GetId(comp.gameObject, PavXNetworkCore.LocalUser.Nick),
                 ComponentType = comp.GetType().AssemblyQualifiedName, Slot = SlotOf(comp),
-                PropertyPath = mod.currentValue.propertyPath,
+                PropertyPath = field.propertyPath,
                 Value = value
             });
         }
@@ -71,7 +78,7 @@ private static int SlotOf(Component comp) =>
                 if (targetPeer != null) PavXNetworkCore.SendToPeer(targetPeer, add);
                 else PavXNetworkCore.SendMessage(add);
             }
-            if (structureOnly) continue;
+            if (structureOnly || (comp is MonoBehaviour && !PavXGuard.AllowScripts)) continue;
 
         using var so = new SerializedObject(comp);
         so.Update();
@@ -98,8 +105,11 @@ private static int SlotOf(Component comp) =>
         }
 
         SerializedProperty prop = so.GetIterator();
-        while (prop.NextVisible(true))
+        bool enter = true;
+        var seen = new HashSet<long>();
+        while (prop.NextVisible(enter))
         {
+            enter = !PavXFieldTree.Group(prop) && PavXFieldTree.Descend(prop, seen);
             if (sendSlots && prop.propertyPath.StartsWith("m_Materials.", System.StringComparison.Ordinal)) continue;
             SendField(prop);
         }
@@ -123,9 +133,19 @@ private static int SlotOf(Component comp) =>
     }
     public static string GetValueAsString(SerializedProperty p)
     {
+        if (PavXFieldTree.Group(p))
+        {
+            try { return PavXFieldTree.Pack(p); }
+            catch (System.Exception e)
+            {
+                PavXLogManager.Log($"[FIELD] Skipped {p.propertyPath}. {e.Message}", NetLogType.Warning);
+                return null;
+            }
+        }
         var inv = System.Globalization.CultureInfo.InvariantCulture;
         switch (p.propertyType)
         {
+            case SerializedPropertyType.RenderingLayerMask: return p.uintValue.ToString(inv);
             case SerializedPropertyType.Integer: return p.longValue.ToString(inv);
             case SerializedPropertyType.ArraySize:
             case SerializedPropertyType.Character:
@@ -137,7 +157,7 @@ private static int SlotOf(Component comp) =>
             case SerializedPropertyType.Hash128: return p.hash128Value.ToString();
             case SerializedPropertyType.ObjectReference:
                 var obj = p.objectReferenceValue;
-                if (!obj) return p.objectReferenceInstanceIDValue == 0 ? "" : null;
+                if (!obj) return p.objectReferenceEntityIdValue == default ? "" : null;
                 if (EditorUtility.IsPersistent(obj)) return GlobalObjectId.GetGlobalObjectIdSlow(obj).ToString();
                 if (obj is GameObject go && go.scene.IsValid()) return "go:" + GlobalIdManager.GetId(go, PavXNetworkCore.LocalUser.Nick);
                 if (obj is Component c && c.gameObject.scene.IsValid())

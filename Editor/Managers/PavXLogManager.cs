@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 
+[Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
 public static class PavXLogManager
 {
     private const int MaxLogs = 100;

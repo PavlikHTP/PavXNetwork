@@ -3,23 +3,24 @@ using UnityEngine;
 using System.Collections.Generic;
 using System;
 
+[Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
 public static class GlobalIdManager
 {
     private static readonly Dictionary<string, GameObject> _idToObj = new Dictionary<string, GameObject>(StringComparer.Ordinal);
-    private static readonly Dictionary<int, string> _instToId = new Dictionary<int, string>();
+    private static readonly Dictionary<EntityId, string> _entityToId = new Dictionary<EntityId, string>();
     
     public static string GetId(GameObject obj, string creatorNick)
     {
         if (obj == null) return string.Empty;
-        int instId = obj.GetInstanceID();
+        EntityId instId = obj.GetEntityId();
 
-        if (_instToId.TryGetValue(instId, out string cachedId) && GetObject(cachedId) == obj && obj.TryGetComponent<PavXIdentity>(out var cached) && cached.NetworkId == cachedId)
+        if (_entityToId.TryGetValue(instId, out string cachedId) && GetObject(cachedId) == obj && obj.TryGetComponent<PavXIdentity>(out var cached) && cached.NetworkId == cachedId)
             return cachedId;
 
         if (obj.TryGetComponent<PavXIdentity>(out var identity) && Guid.TryParseExact(identity.NetworkId, "D", out _)
             && (GetObject(identity.NetworkId) == null || GetObject(identity.NetworkId) == obj))
         {
-            _instToId[instId] = identity.NetworkId;
+            _entityToId[instId] = identity.NetworkId;
             _idToObj[identity.NetworkId] = obj;
             return identity.NetworkId;
         }
@@ -33,7 +34,7 @@ public static class GlobalIdManager
         if (UnityEditor.PrefabUtility.IsPartOfPrefabInstance(identity))
             UnityEditor.PrefabUtility.RecordPrefabInstancePropertyModifications(identity);
 
-        _instToId[instId] = newGuid;
+        _entityToId[instId] = newGuid;
         _idToObj[newGuid] = obj;
         return newGuid;
     }
@@ -49,7 +50,7 @@ public static class GlobalIdManager
         identity.OwnerNick = owner;
 
         _idToObj[id] = obj;
-        _instToId[obj.GetInstanceID()] = id;
+        _entityToId[obj.GetEntityId()] = id;
     }
 
     public static GameObject GetObject(string globalId)
@@ -60,17 +61,17 @@ public static class GlobalIdManager
     }
     
     public static bool IsRegistered(GameObject go) =>
-        _instToId.TryGetValue(go.GetInstanceID(), out var id) && GetObject(id) == go;
+        _entityToId.TryGetValue(go.GetEntityId(), out var id) && GetObject(id) == go;
 
     public static void Reset()
     {
-        _instToId.Clear();
+        _entityToId.Clear();
         _idToObj.Clear();
     }
 
-    public static void ClearCache(int instId)
+    public static void ClearCache(EntityId instId)
     {
-        if (_instToId.Remove(instId, out string id))
+        if (_entityToId.Remove(instId, out string id))
         {
             _idToObj.Remove(id);
         }

@@ -16,7 +16,7 @@ internal sealed class PavXProjectTransfer
 {
     const long Limit = 128L << 30;
     const int MaxFiles = 500000, MaxEntries = 1024, BatchBytes = 16*Capacity;
-    static readonly UTF8Encoding Utf8 = new UTF8Encoding(false,true);
+    readonly UTF8Encoding Utf8 = new UTF8Encoding(false,true);
     readonly CancellationTokenSource cancel = new CancellationTokenSource();
     readonly byte[] batch = new byte[BatchBytes];
     readonly bool host;

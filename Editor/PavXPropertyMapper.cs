@@ -12,19 +12,20 @@ public static class PavXPropertyMapper
     public static string Pack<T>(T value) => JsonUtility.ToJson(new Payload<T> { data = value });
     private static T Unpack<T>(string value) => JsonUtility.FromJson<Payload<T>>(value).data;
 
-    // Unity 2021 exposes the gradient accessor only as a nonpublic property.
-    private static readonly System.Reflection.PropertyInfo GradientField =
-        typeof(SerializedProperty).GetProperty("gradientValue",
-            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
-    public static string ReadGradient(SerializedProperty property) =>
-        GradientField == null ? null : Pack((Gradient)GradientField.GetValue(property));
+    public static string ReadGradient(SerializedProperty property) => Pack(property.gradientValue);
 
     public static void Apply(SerializedProperty prop, string value)
     {
         if (prop == null || value == null) return;
+        if (PavXFieldTree.Group(prop))
+        {
+            PavXFieldTree.Apply(prop,value);
+            return;
+        }
         var inv = CultureInfo.InvariantCulture;
         switch (prop.propertyType)
         {
+            case SerializedPropertyType.RenderingLayerMask: prop.uintValue = uint.Parse(value,inv); break;
             case SerializedPropertyType.Integer: prop.longValue = long.Parse(value, inv); break;
             case SerializedPropertyType.Character:
             case SerializedPropertyType.Enum:
@@ -63,7 +64,7 @@ public static class PavXPropertyMapper
                 break;
             case SerializedPropertyType.Color: prop.colorValue = Unpack<Color>(value); break;
             case SerializedPropertyType.AnimationCurve: prop.animationCurveValue = Unpack<AnimationCurve>(value); break;
-            case SerializedPropertyType.Gradient: GradientField?.SetValue(prop, Unpack<Gradient>(value)); break;
+            case SerializedPropertyType.Gradient: prop.gradientValue = Unpack<Gradient>(value); break;
             case SerializedPropertyType.Vector2: prop.vector2Value = Unpack<Vector2>(value); break;
             case SerializedPropertyType.Vector3: prop.vector3Value = Unpack<Vector3>(value); break;
             case SerializedPropertyType.Vector4: prop.vector4Value = Unpack<Vector4>(value); break;
