@@ -15,6 +15,8 @@ public static class PavXRecovery
     static int port, attempts;
     static double retryAt, saveAt, expires;
     static Scene original, incoming, live;
+    static Scene[] previous=Array.Empty<Scene>();
+    public static void SetLive(Scene scene){if(!staging)live=scene;}
     static string scratch;
     static bool waiting, joined, staging;
     public static bool Receiving => staging;
@@ -30,7 +32,7 @@ public static class PavXRecovery
         EditorUtility.RevealInFinder(Folder);
     }
     [MenuItem("PavX/Recovery/Save copy now")]
-    public static void SaveNow() => Backup(SceneManager.GetActiveScene(),"manual");
+    public static void SaveNow(){foreach(var scene in PavXContexts.Scenes)Backup(scene,"manual");}
     [MenuItem("PavX/Recovery/Open backup as new scene")]
     public static void Restore()
     {
@@ -61,17 +63,19 @@ public static class PavXRecovery
         }
         catch(Exception e){Debug.LogError("[PavX] Backup failed: "+e.Message);return false;}
     }
-    public static void Begin(string ip=null,int targetPort=0)
+    public static void Begin(string ip=null,int targetPort=0,bool resume=false)
     {
+        joined=resume;
         address=ip;port=targetPort;live=SceneManager.GetActiveScene();
         saveAt=EditorApplication.timeSinceStartup+180;
     }
     public static bool StartIncoming()
     {
-        if(staging || SceneManager.sceneCount!=1 || SceneManager.GetActiveScene()!=live) return false;
-        original=live;
-        if(!joined && original.isDirty) return false;
-        if(joined && !Backup(original,"before-reconnect")) return false;
+        if(staging || PrefabStageUtility.GetCurrentPrefabStage()!=null)return false;
+        original=SceneManager.GetActiveScene();
+        previous=Enumerable.Range(0,SceneManager.sceneCount).Select(SceneManager.GetSceneAt).Where(s=>s.isLoaded).ToArray();
+        if(previous.Any(s=>s.isDirty && (!joined || !Backup(s,"before-reconnect"))))return false;
+        PavXContexts.Reset();
         // Give an untitled scene a temporary path before staging the host scene.
         if(string.IsNullOrEmpty(original.path))
         {
@@ -86,13 +90,23 @@ public static class PavXRecovery
         if(SceneManager.GetActiveScene()!=incoming)EditorSceneManager.SetActiveScene(incoming);
         return incoming.IsValid() && incoming.isLoaded && SceneManager.GetActiveScene()==incoming;
     }
+    internal static void UseScene(Scene scene)
+    {
+        if(!staging || !SceneManager.SetActiveScene(scene))throw new IOException("Cannot activate local scene");
+        var empty=incoming;
+        incoming=scene;
+        EditorSceneManager.CloseScene(empty,true);
+    }
     public static void Progress(){if(staging) expires=EditorApplication.timeSinceStartup+600;}
     public static bool Complete(int expected)
     {
         if(!staging || !incoming.IsValid() || incoming!=SceneManager.GetActiveScene() ||
             expected!=PavXHierarchyManager.Count) return false;
-        if(original.isDirty && !Backup(original,"before-swap")) return false;
-        if(!EditorSceneManager.CloseScene(original,true)) return false;
+        foreach(var old in previous)
+            if(old.IsValid() && old.isLoaded && old.isDirty && !Backup(old,"before-swap"))return false;
+        foreach(var old in previous)
+            if(old.IsValid() && old.isLoaded && !EditorSceneManager.CloseScene(old,true))return false;
+        previous=Array.Empty<Scene>();
         live=incoming;
         if(!string.IsNullOrEmpty(scratch))
         {
@@ -107,6 +121,7 @@ public static class PavXRecovery
     {
         if(!staging) return;
         staging=false;
+        PavXContexts.CancelStaging(incoming);
         scratch=null;
         if(original.IsValid() && original.isLoaded)
         {
@@ -128,7 +143,7 @@ public static class PavXRecovery
             waiting=false;
             return;
         }
-        if(attempts==0 && live.isDirty) Backup(live,"disconnect");
+        if(attempts==0)foreach(var scene in PavXContexts.Scenes)if(scene.isDirty)Backup(scene,"disconnect");
         retryAt=EditorApplication.timeSinceStartup+Math.Min(30,1<<attempts);
         waiting=true;
     }
@@ -144,7 +159,7 @@ public static class PavXRecovery
         }
         if(!Core.Ready || now<saveAt || EditorApplication.isCompiling || EditorApplication.isUpdating)return;
         saveAt=now+180;
-        if(live.IsValid() && live.isDirty) Backup(live,"auto");
+        foreach(var scene in PavXContexts.Scenes)if(scene.isDirty)Backup(scene,"auto");
     }
 }
 #endif

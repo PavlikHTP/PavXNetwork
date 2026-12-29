@@ -55,7 +55,7 @@ internal static class PavXHealth
             packages=Digest(UnityEditor.PackageManager.PackageInfo.GetAllRegisteredPackages()
                 .Select(p=>p.name+"@"+p.version).OrderBy(n=>n,StringComparer.Ordinal)),
             layers=Digest(Enumerable.Range(0,32).Select(LayerMask.LayerToName)),
-            assets=PavXAssets.Enabled, scripts=PavXGuard.AllowScripts, objects=objects.Length
+            assets=PavXTeam.Enabled, scripts=PavXGuard.AllowScripts, objects=objects.Length
         };
         var layout=new List<string>(objects.Length);
         var parts=new List<Component>();
@@ -63,11 +63,9 @@ internal static class PavXHealth
         foreach (var go in objects)
         {
             go.GetComponents(parts);
-            var identity=go.GetComponent<PavXIdentity>();
             var parent=go.transform.parent;
-            var parentId=parent ? parent.GetComponent<PavXIdentity>() : null;
-            var line=new StringBuilder(identity ? identity.NetworkId : "-")
-                .Append('|').Append(parentId ? parentId.NetworkId : "-").Append('|').Append(go.name);
+            var line=new StringBuilder(GlobalIdManager.GetId(go,""))
+                .Append('|').Append(parent?GlobalIdManager.GetId(parent.gameObject,""):"-").Append('|').Append(go.name);
             foreach (var c in parts)
             {
                 if (c is PavXIdentity) continue;
@@ -128,7 +126,6 @@ internal static class PavXHealth
             next[key]=now+(msg.Op=="scan"?5:30);
             if (msg.Op=="reload")
             {
-                PavXAssets.Retry(peer);
                 Core.Resync(peer);
                 return;
             }

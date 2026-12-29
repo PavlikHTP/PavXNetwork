@@ -10,7 +10,7 @@ try {
     if (!$compiler) {throw 'Expected Unity 6.7 with Roslyn installed'}
     $runtime = "$data\MonoBleedingEdge\bin\mono.exe"
     $env:MONO_PATH = "$editor\ThirdParty"
-    & "$data\DotNetSdk\dotnet.exe" exec $compiler.FullName /nologo /nostdlib /langversion:9 /define:UNITY_EDITOR @refs "/r:$editor\ThirdParty\LiteNetLib.dll" "/out:$output" "$PSScriptRoot\SceneWire.cs" "$editor\Messages\SelectionMessage.cs" "$editor\Messages\PavXHealthMessage.cs" "$editor\Messages\ComponentUpdateMessage.cs"
+    & "$data\DotNetSdk\dotnet.exe" exec $compiler.FullName /nologo /nostdlib /langversion:9 /define:UNITY_EDITOR @refs "/r:$editor\ThirdParty\LiteNetLib.dll" "/out:$output" "$PSScriptRoot\SceneWire.cs" "$editor\Messages\PavXTerrainPacket.cs" "$editor\PavXLz4.cs" "$editor\Messages\SelectionMessage.cs" "$editor\Messages\PavXHealthMessage.cs" "$editor\Messages\ComponentUpdateMessage.cs"
     if ($LASTEXITCODE) {throw 'Scene protocol compilation failed'}
     & $runtime $output
     if ($LASTEXITCODE) {throw 'Scene protocol tests failed'}
@@ -18,7 +18,7 @@ try {
     if ($LASTEXITCODE) {throw 'Second editor compilation failed'}
     & $runtime $output
     if ($LASTEXITCODE) {throw 'Second editor tests failed'}
-    & "$data\DotNetSdk\dotnet.exe" exec $compiler.FullName /nologo /nostdlib /langversion:9 /define:UNITY_EDITOR @refs "/out:$output" "$PSScriptRoot\ProjectSync.cs" "$editor\PavXProjectChannel.cs" "$editor\PavXProjectTransfer.cs" "$editor\PavXProjectPaths.cs" "$editor\PavXLz4.cs"
+    & "$data\DotNetSdk\dotnet.exe" exec $compiler.FullName /nologo /nostdlib /langversion:9 /define:UNITY_EDITOR @refs "/out:$output" "$PSScriptRoot\ProjectSync.cs" "$editor\PavXCipher.cs" "$editor\PavXProjectChannel.cs" "$editor\PavXProjectTransfer.cs" "$editor\PavXProjectPaths.cs" "$editor\PavXLz4.cs"
     if ($LASTEXITCODE) {throw 'Compilation failed'}
     & "$data\MonoBleedingEdge\bin\mono.exe" $output
     if ($LASTEXITCODE) {throw 'Tests failed'}

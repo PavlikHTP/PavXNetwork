@@ -30,7 +30,7 @@ internal static class PavXLocalTest
     static Task job;
     static PavXLocalCopy worker;
     static Process child;
-    static bool connect, assets, scripts, cancelled;
+    static bool connect, team, cancelled;
     const int LocalIntervalMs = 1;
     static Scene original;
     static string join;
@@ -70,16 +70,15 @@ internal static class PavXLocalTest
         if (IsClient || Copying || Running || Core.Manager?.IsRunning==true || PavXProject.Active ||
             EditorApplication.isPlayingOrWillChangePlaymode || EditorApplication.isCompiling || EditorApplication.isUpdating)
             throw new InvalidOperationException("Finish the current operation and close the previous client first.");
-        if (connect && (SceneManager.sceneCount!=1 || PrefabStageUtility.GetCurrentPrefabStage()!=null))
-            throw new InvalidOperationException("Open one scene in Edit Mode outside Prefab Mode.");
+        if (connect && PrefabStageUtility.GetCurrentPrefabStage()!=null)
+            throw new InvalidOperationException("Start the session outside Prefab Mode.");
     }
 
-    internal static void Start(bool autoJoin, bool shareAssets, bool syncScripts)
+    internal static void Start(bool autoJoin,bool project)
     {
         if (Copying) return;
         connect=autoJoin;
-        assets=shareAssets;
-        scripts=syncScripts;
+        team=project;
         CheckIdle();
         PavXLocalCopy.ValidateDestination(Root,Folder);
         bool reuse=PavXLocalCopy.Matches(Root,Folder);
@@ -91,8 +90,7 @@ internal static class PavXLocalTest
             "Copy saved project files into a separate Unity project. First launch imports the full project. External packages are shared.") +
             "\n\n"+Folder;
         if (connect) prompt += "\n\nStart a loopback-only host and join from the copy. Edits affect the host scene." +
-            (assets ? "\n• Import supported assets in both projects." : "") +
-            (scripts ? "\n• Sync fields on installed scripts." : "");
+            (team?"\n"+PavXTeam.Warning+"\nSupported assets auto-save. Installed MonoBehaviour fields sync in both editors.":"\nScene Only");
         if (!EditorUtility.DisplayDialog("Open second Unity Editor?",prompt,connect?"Host and open":"Open only","Cancel")) return;
         if (!reuse || connect)
         {
@@ -137,11 +135,11 @@ internal static class PavXLocalTest
                 var bytes=new byte[32];
                 using (var rng=RandomNumberGenerator.Create()) rng.GetBytes(bytes);
                 string key=Convert.ToBase64String(bytes);
-                SetOptions(assets,scripts);
+                SetOptions(team);
                 Core.StartHost(0,key,"Local Host",new Color(.14f,.83f,.7f),1,LocalIntervalMs,true);
                 if (!Core.Ready || !Core.IsServer) throw new IOException("Could not start a local host.");
                 LocalSession=true;
-                start.EnvironmentVariables[Ticket]=string.Join("|",Core.Manager.LocalPort,key,assets?1:0,scripts?1:0,LocalIntervalMs,Folder);
+                start.EnvironmentVariables[Ticket]=string.Join("|",Core.Manager.LocalPort,key,team?1:0,Folder);
             }
             else start.EnvironmentVariables[Ticket]="open";
             child=Process.Start(start) ?? throw new IOException("Unity did not start.");
@@ -156,10 +154,9 @@ internal static class PavXLocalTest
         }
     }
 
-    static void SetOptions(bool import, bool fields)
+    static void SetOptions(bool project)
     {
-        PavXAssets.Enabled=import;
-        PavXGuard.AllowScripts=fields;
+        PavXTeam.Configure(project);
         PavXGuard.GuestsReadOnly=false;
     }
 
@@ -170,14 +167,13 @@ internal static class PavXLocalTest
         Environment.SetEnvironmentVariable(Ticket,null);
         PavXNetworkWindow.ShowWindow();
         if (request=="open" || Core.Manager?.IsRunning==true || PavXProject.Active) return;
-        var parts=request.Split(new[]{'|'},6);
-        if (parts.Length!=6 || !string.Equals(parts[5],Root,StringComparison.OrdinalIgnoreCase) ||
-            !int.TryParse(parts[0],out int port) || port<1 || port>65535 || parts[1].Length!=44 ||
-            !int.TryParse(parts[4],out int ms) || ms<1 || ms>100) return;
-        if (SceneManager.sceneCount!=1 || SceneManager.GetActiveScene().isDirty || PrefabStageUtility.GetCurrentPrefabStage()!=null)
-            throw new InvalidOperationException("Client has unsaved changes or multiple scenes. Save, close and relaunch the client.");
-        SetOptions(parts[2]=="1",parts[3]=="1");
-        Core.JoinSavedScene("127.0.0.1",port,parts[1],"Local Client",new Color(1f,.57f,.21f),ms,true);
+        var parts=request.Split(new[]{'|'},4);
+        if (parts.Length!=4 || !string.Equals(parts[3],Root,StringComparison.OrdinalIgnoreCase) ||
+            !int.TryParse(parts[0],out int port) || port<1 || port>65535 || parts[1].Length!=44) return;
+        if (PavXContexts.HasDirtyScenes() || PrefabStageUtility.GetCurrentPrefabStage()!=null)
+            throw new InvalidOperationException("Client has unsaved changes. Save, close and relaunch the client.");
+        SetOptions(parts[2]=="1");
+        Core.JoinSavedScene("127.0.0.1",port,parts[1],"Local Client",new Color(1f,.57f,.21f),true);
         LocalSession=Core.Manager?.IsRunning==true;
         status="Joining local host…";
     }

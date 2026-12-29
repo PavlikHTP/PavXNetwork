@@ -66,7 +66,7 @@ internal static class PavXOutline
         GeometryUtility.CalculateFrustumPlanes(camera, Planes);
         foreach (var id in selection)
         {
-            if (!(EditorUtility.EntityIdToObject(id) is GameObject go) || !go ||
+            if (!(EditorUtility.EntityIdToObject(id) is GameObject go) || !go || !PavXContexts.VisibleToLocal(go) ||
                 !go.activeInHierarchy || SceneVisibilityManager.instance.IsHidden(go)) continue;
             var parent = go.transform.parent;
             while (parent && !selection.Contains(parent.gameObject.GetEntityId())) parent = parent.parent;

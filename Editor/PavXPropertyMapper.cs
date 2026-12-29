@@ -51,14 +51,14 @@ public static class PavXPropertyMapper
                     var parts = value.Substring(5).Split('|');
                     if (parts.Length != 3) break;
                     var go = GlobalIdManager.GetObject(parts[0]);
-                    var type = parts[2]==typeof(Transform).AssemblyQualifiedName ? typeof(Transform) : PavXGuard.Resolve(parts[2]);
+                    var type = parts[2]==typeof(Transform).AssemblyQualifiedName ? typeof(Transform) : parts[2]==typeof(RectTransform).AssemblyQualifiedName ? typeof(RectTransform) : PavXGuard.Resolve(parts[2]);
                     if (!go || type == null || !typeof(Component).IsAssignableFrom(type)) break;
                     var list = go.GetComponents(type);
                     if (int.TryParse(parts[1], out int slot) && slot >= 0 && slot < list.Length) target = list[slot];
                 }
                 else if (GlobalObjectId.TryParse(value, out var id))
                     target = GlobalObjectId.GlobalObjectIdentifierToObjectSlow(id);
-                if (target && !(target is MonoScript) && (!(target is GameObject obj) || EditorUtility.IsPersistent(obj) || obj.scene==PavXRecovery.Live))
+                if (target && !(target is MonoScript) && (!(target is GameObject obj) || EditorUtility.IsPersistent(obj) || PavXContexts.Contains(obj)))
                     prop.objectReferenceValue = target;
                 else Debug.LogWarning("[PavX] Unresolved reference " + prop.propertyPath + " " + value);
                 break;

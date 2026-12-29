@@ -4,13 +4,14 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 
-// Full Project Sync v2: authenticated, ordered TCP frames. Traffic is not encrypted.
+// Full Project Sync v3: encrypted, authenticated TCP frames.
 internal sealed class PavXProjectChannel : IDisposable
 {
     internal const int Capacity = 1024*1024;
     internal enum Op : byte { Hello, Summary, Index, Need, Payload, End, Receipt }
     readonly Stream stream;
     readonly HMACSHA256 sending, receiving;
+    readonly byte[] encrypt,decrypt,ciphertext=new byte[Capacity+32];
     readonly PavXLz4 codec = new PavXLz4();
     readonly byte[] encoded = new byte[Capacity];
     readonly byte[] header = new byte[17];
@@ -40,8 +41,10 @@ internal sealed class PavXProjectChannel : IDisposable
         Buffer.BlockCopy(nonce,0,salt,host?0:32,32);
         stream.Write(nonce,0,nonce.Length);
         ReadAll(stream,salt,host?32:0,32);
-        using var keys=new Rfc2898DeriveBytes("PavX-project-v2:"+password,salt,50000,HashAlgorithmName.SHA256);
+        using var keys=new Rfc2898DeriveBytes("PavX-project-v3:"+password,salt,50000,HashAlgorithmName.SHA256);
         byte[] outbound=keys.GetBytes(32), inbound=keys.GetBytes(32);
+        encrypt=PavXCipher.Key(host?outbound:inbound,"tcp");
+        decrypt=PavXCipher.Key(host?inbound:outbound,"tcp");
         sending=new HMACSHA256(host?outbound:inbound);
         receiving=new HMACSHA256(host?inbound:outbound);
     }
@@ -67,7 +70,8 @@ internal sealed class PavXProjectChannel : IDisposable
         int compressed=length>=256 ? codec.Encode(Data,length,encoded) : 0;
         bool pack=compressed>0 && compressed<=length-length/50;
         int size=pack?compressed:length;
-        var body=pack?encoded:Data;
+        var body=PavXCipher.Seal(encrypt,pack?encoded:Data,size);
+        size=body.Length;
         header[0]=(byte)op;
         Buffer.BlockCopy(BitConverter.GetBytes(++sent),0,header,1,8);
         Buffer.BlockCopy(BitConverter.GetBytes(length),0,header,9,4);
@@ -77,7 +81,7 @@ internal sealed class PavXProjectChannel : IDisposable
         if(size>0)stream.Write(body,0,size);
         stream.Write(sending.Hash,0,32);
         WireBytes+=size+49;
-        Saved+=length-size;
+        Saved+=Math.Max(0,length-size);
     }
 
     internal int Receive(Op op,int expected=-1)
@@ -85,17 +89,20 @@ internal sealed class PavXProjectChannel : IDisposable
         ReadAll(stream,header,0,header.Length);
         int length=BitConverter.ToInt32(header,9), size=BitConverter.ToInt32(header,13);
         if(header[0]!=(byte)op || BitConverter.ToInt64(header,1)!=++received ||
-            length<0 || length>Capacity || size<0 || size>length || (expected>=0 && expected!=length))
+            length<0 || length>Capacity || size<32 || size>length+32 || (expected>=0 && expected!=length))
             throw new InvalidDataException("Unexpected project frame");
-        var body=size==length ? Data : encoded;
+        var body=ciphertext;
         ReadAll(stream,body,0,size);
         ReadAll(stream,signature,0,32);
         Sign(receiving,body,size);
         if(!CryptographicOperations.FixedTimeEquals(receiving.Hash,signature))
             throw new InvalidDataException("Authentication failed. Check the password and plugin version.");
-        if(size!=length)PavXLz4.Decode(encoded,size,Data,length);
+        body=PavXCipher.Open(decrypt,body,0,size);
+        if(body.Length>length)throw new InvalidDataException("Invalid payload size");
+        if(body.Length!=length)PavXLz4.Decode(body,body.Length,Data,length);
+        else Buffer.BlockCopy(body,0,Data,0,length);
         WireBytes+=size+49;
-        Saved+=length-size;
+        Saved+=Math.Max(0,length-size);
         return length;
     }
 

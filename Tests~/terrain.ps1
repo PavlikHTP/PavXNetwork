@@ -1,0 +1,39 @@
+param([Parameter(Mandatory=$true)][string]$UnityEditor, [ValidateSet('TerrainPair','ContextPair','AssetPair','TerrainBench','SceneBench','TeamPair','ReloadPair','LivePair')][string]$Probe='TerrainPair')
+Set-Location (Split-Path -Parent $PSScriptRoot)
+$ErrorActionPreference='Stop'
+$root=Join-Path ([IO.Path]::GetTempPath()) ('PavX-Terrain-'+[guid]::NewGuid().ToString('N'))
+$env:PAVX_TEST_DIR=Join-Path $root ([guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory $env:PAVX_TEST_DIR | Out-Null
+$env:PAVX_TEST_DIR
+$processes=@()
+foreach($role in 'Host','Guest'){
+$p="$root\$role"
+New-Item -ItemType Directory -Force "$p\Assets","$p\Packages","$p\ProjectSettings" | Out-Null
+$version=(Get-Item $UnityEditor).VersionInfo.ProductVersion.Split('_')[0]
+"m_EditorVersion: $version" | Set-Content "$p\ProjectSettings\ProjectVersion.txt"
+'{"dependencies":{"com.unity.modules.imageconversion":"1.0.0","com.unity.modules.terrain":"1.0.0","com.unity.modules.terrainphysics":"1.0.0","com.unity.modules.uielements":"1.0.0","com.unity.modules.physics":"1.0.0","com.unity.modules.jsonserialize":"1.0.0","com.unity.modules.imgui":"1.0.0","com.unity.modules.animation":"1.0.0","com.unity.modules.audio":"1.0.0","com.unity.modules.particlesystem":"1.0.0"}}' | Set-Content "$p\Packages\manifest.json"
+Copy-Item Editor,Runtime "$p\Assets" -Recurse -Force
+Copy-Item "Tests~\$Probe.cs" "$p\Assets\Editor" -Force
+if($Probe -eq 'ReloadPair' -and $role -eq 'Host'){
+    'public sealed class PavXExampleScript : UnityEngine.MonoBehaviour { public int value; }' | Set-Content "$p\Assets\PavXExampleScript.cs"
+    New-Item -ItemType Directory "$p\Packages\com.example.pavxprobe" | Out-Null
+    '{"name":"com.example.pavxprobe","version":"1.0.0","displayName":"PavX probe"}' | Set-Content "$p\Packages\com.example.pavxprobe\package.json"
+}
+if($Probe -eq 'LivePair'){
+    $manifest=Get-Content "$p\Packages\manifest.json" -Raw | ConvertFrom-Json
+    $manifest.dependencies | Add-Member NoteProperty 'com.unity.render-pipelines.universal' '17.7.0'
+    $manifest | ConvertTo-Json | Set-Content "$p\Packages\manifest.json"
+    $asm=Get-Content "$p\Assets\Editor\PavX.Editor.asmdef" -Raw | ConvertFrom-Json
+    $asm.references+=@('Unity.RenderPipelines.Core.Runtime','Unity.RenderPipelines.Universal.Runtime')
+    $asm | ConvertTo-Json | Set-Content "$p\Assets\Editor\PavX.Editor.asmdef"
+    "fileFormatVersion: 2`nguid: d3a4ca512265492a86a13b846a8d1929" | Set-Content "$p\Assets\Editor\LivePair.cs.meta"
+}
+$processes+=Start-Process -PassThru -WindowStyle Hidden -FilePath $UnityEditor -ArgumentList "-batchmode -nographics -projectPath `"$p`" -logFile `"$env:PAVX_TEST_DIR\$role.log`" -executeMethod ${Probe}.Run"
+}
+foreach($proc in $processes){
+    if(!$proc.WaitForExit(360000) -or $proc.ExitCode -ne 0){throw "Unity probe failed. Check $env:PAVX_TEST_DIR"}
+}
+foreach($role in 'Host','Guest'){
+    if(!(Select-String -Quiet -Path "$env:PAVX_TEST_DIR\$role.log" -Pattern "PASS $Probe")){throw "$role failed"}
+}
+"PASS $Probe in $root"

@@ -15,7 +15,10 @@ public class ComponentUpdateMessage : INetSerializable
         writer.Put(ObjectId ?? string.Empty);
         writer.Put(ComponentType ?? string.Empty);
         writer.Put(PropertyPath ?? string.Empty);
-        writer.Put(Value ?? string.Empty);
+        var bytes = System.Text.Encoding.UTF8.GetBytes(Value ?? string.Empty);
+        if (bytes.Length > 96000) throw new System.ArgumentException("Field exceeds 96 KB");
+        writer.Put(bytes.Length);
+        writer.Put(bytes);
     }
 
     public void Deserialize(NetDataReader reader)
@@ -24,7 +27,11 @@ public class ComponentUpdateMessage : INetSerializable
         ObjectId = reader.GetString();
         ComponentType = reader.GetString();
         PropertyPath = reader.GetString();
-        Value = reader.GetString();
+        int size = reader.GetInt();
+        if (size < 0 || size > 96000 || size > reader.AvailableBytes) throw new System.FormatException("Invalid field size");
+        var bytes = new byte[size];
+        reader.GetBytes(bytes, size);
+        Value = System.Text.Encoding.UTF8.GetString(bytes);
     }
 }
 #endif

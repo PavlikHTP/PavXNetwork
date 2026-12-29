@@ -51,9 +51,14 @@ internal static class PavXPresence
     static void ToggleRole(int id)
     {
         if (!Core.IsServer || !Core.Peers.ContainsKey(id)) return;
-        if (PavXGuard.ReadOnly.Remove(id)) return;
-        PavXGuard.ReadOnly.Add(id);
-        PavXSession.Select(id, Array.Empty<string>());
+        bool viewer=!PavXGuard.ReadOnly.Remove(id);
+        if(viewer)
+        {
+            PavXGuard.ReadOnly.Add(id);
+            PavXSession.Select(id,Array.Empty<string>());
+        }
+        if(Core.Manager.GetPeerById(id) is LiteNetLib.NetPeer peer)
+            Core.SendToPeer(peer,new PavXContextMessage{Op="role",Actor=viewer?1:0});
     }
 
     static void Kick(int id)

@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.4.0-alpha.1
+
+### Collaborative Project (experimental)
+
+- Choose **Scene Only** to use existing local assets or **Collaborative Project** to share saved files and live scene edits. The host sets the mode, update interval, guest limit and starting role.
+- Review differences in `Assets`, `Packages` and `ProjectSettings` before joining. Approve scripts and package changes separately from routine asset updates. PavX asks Unity Package Manager to resolve dependencies and attempts to reconnect after successful script reloads.
+- Share saved assets at their original paths over TCP. Live sync waits for Unity metadata so new assets keep their GUIDs and prefab references.
+- Use `.pavxignore` for team exclusions and `Library/PavX/ignore` for personal rules. Keep local work in `Assets/NotSync/` by default.
+- Review conflicts, compare text revisions, restore files and export checkpoints. Team history shows who changed each file.
+
+### Editing together
+
+- Open **People → Workspaces** to see who is editing each scene or prefab. Switch active scenes independently and request additional scenes or prefabs from the host.
+- Edit saved prefabs together in Prefab Mode. Guests work on separate copies and the host saves the shared result.
+- Sculpt and paint different areas of the same Terrain with short region locks. Synchronize heights, holes, textures, trees and grass.
+- Auto-save supported materials, Volume Profiles, ScriptableObjects, Lighting Settings, Physics Materials and Animator Controllers. Lock files or share individual supported material and ScriptableObject fields.
+- Synchronize RectTransform layouts, installed MonoBehaviour fields and scene environment settings. Session object IDs stay in memory.
+
+### Performance
+
+- Reuse matching saved scenes and send unsaved edits plus object IDs. In a local [5,000-object benchmark](Tests~/README.md#scene-join-benchmark), median join time dropped from 4.32 s to 1.71 s after initial project sync.
+- Send Terrain changes on a separate reliable UDP channel, batch height updates and prioritize grass near the brush.
+- Stream prefab snapshots to disk and verify them before import. Remove fixed byte caps for prefab snapshots, cumulative session transfers and full project copies.
+
+### Upgrade notes
+
+- **Update both editors.** Scene protocol 16 and project protocol 3 are incompatible with the previous alpha. Scene Only uses UDP. Collaborative Project requires TCP and UDP on the same host port (default `9050`).
+- **Back up your project before joining.** Applying the host’s version can replace or delete guest files. The old Scene + Assets importer is gone. Existing `Assets/PavXShared/` folders now follow normal project sync and exclusion rules.
+- Use **Share Project Copy** and **Download Project** for one-time transfers.
+- PavX encrypts and authenticates UDP and TCP application payloads. Connection metadata remains visible and local history is stored in plaintext. Only accept code and packages from trusted teammates.
+
 ## 0.3.0-alpha.2
 
 - Fixed NullReferenceException when rendering remote object outlines.

@@ -3,6 +3,7 @@ using LiteNetLib.Utils;
 
 public class TransformMessage : INetSerializable
 {
+    public string Layout {get;set;}="";
     public string Id { get; set; }
     public float PX { get; set; }
     public float PY { get; set; }
@@ -17,7 +18,7 @@ public class TransformMessage : INetSerializable
 
     public void Serialize(NetDataWriter w)
     {
-        w.Put(Id);
+        w.Put(Id); w.Put(Layout);
         w.Put(PX); w.Put(PY); w.Put(PZ);
         w.Put(RX); w.Put(RY); w.Put(RZ); w.Put(RW);
         w.Put(SX); w.Put(SY); w.Put(SZ);
@@ -25,7 +26,7 @@ public class TransformMessage : INetSerializable
 
     public void Deserialize(NetDataReader r)
     {
-        Id = r.GetString();
+        Id = r.GetString(); Layout=r.GetString();
         PX = r.GetFloat(); PY = r.GetFloat(); PZ = r.GetFloat();
         RX = r.GetFloat(); RY = r.GetFloat(); RZ = r.GetFloat(); RW = r.GetFloat();
         SX = r.GetFloat(); SY = r.GetFloat(); SZ = r.GetFloat();

@@ -90,6 +90,7 @@ public static class PavXGuard
     {
         if(p==null || !p.editable || p.propertyPath.Length>1024)return false;
         string path=p.propertyPath;
+        if(path=="m_TerrainData" && (p.serializedObject.targetObject is Terrain || p.serializedObject.targetObject is TerrainCollider))return false;
         if(path.StartsWith("m_Prefab") || path.StartsWith("m_CorrespondingSource") ||
            path.StartsWith("m_GameObject") || path.StartsWith("m_ObjectHideFlags") ||
            path.Contains("m_Script") || path.Contains("m_PersistentCalls"))return false;

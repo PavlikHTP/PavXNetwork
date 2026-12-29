@@ -5,7 +5,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using UnityEngine;
 
-public enum PavXMode { SceneOnly, SceneAssets, FullProject }
+public enum PavXMode { SceneOnly, CollaborativeProject }
 
 [Serializable]
 public class PavXConfigData
@@ -16,7 +16,7 @@ public class PavXConfigData
     public Color userColor = Color.cyan;
     public int maxPlayers = 10;
     public int syncInterval = 15;
-    public bool host, allowScripts, viewers;
+    public bool host, viewers;
     public PavXMode mode;
 }
 
@@ -43,6 +43,8 @@ internal static class PavXProfiles
         var json=File.ReadAllText(path);
         if(string.IsNullOrWhiteSpace(json) || !json.Contains("\"port\""))throw new InvalidDataException("Incomplete profile");
         JsonUtility.FromJsonOverwrite(json,data);
+        // Old Full Project Sync profiles must never start sharing automatically.
+        if((int)data.mode==2)data.mode=PavXMode.SceneOnly;
         if(data.port<1 || data.port>65535 || !Enum.IsDefined(typeof(PavXMode),data.mode))
             throw new InvalidDataException("Invalid profile port or sync mode");
         data.syncInterval=Mathf.Clamp(data.syncInterval,5,100);

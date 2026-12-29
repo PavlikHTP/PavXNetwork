@@ -50,7 +50,7 @@ internal static class PavXProject
         if (host)
         {
             if (!EditorUtility.DisplayDialog("Share saved project files?",
-                "One authenticated client can download Assets, Packages and ProjectSettings, including code, plug-ins and settings. Review private files first. Traffic is not encrypted. Use a unique password and a trusted VPN or LAN.",
+                "One authenticated client can download Assets, Packages and ProjectSettings, including code, plug-ins and settings. Review private files first. File traffic is encrypted. Use a unique password and a trusted VPN or LAN.",
                 "Share project","Cancel")) return;
             if (!UnityEditor.SceneManagement.EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
             AssetDatabase.SaveAssets();

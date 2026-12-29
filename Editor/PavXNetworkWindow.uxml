@@ -11,6 +11,8 @@
     </ui:VisualElement>
     <ui:Label name="error" class="problem wrap"/>
     <ui:ScrollView name="sessionPage" class="page">
+      <ui:Button name="projectHistory" text="Project History and Exclusions"/>
+      <ui:Label name="teamStatus" class="hint wrap"/>
       <ui:VisualElement name="setup">
         <ui:VisualElement class="row">
           <ui:DropdownField name="profile" class="grow"/><ui:Label name="saved" class="hint"/><ui:Button name="save" text="Save"/>
@@ -32,18 +34,19 @@
         <ui:VisualElement name="live" class="card">
           <ui:Label class="section" text="Live editing"/>
           <ui:VisualElement class="row"><ui:TextField name="nick" label="Nickname" max-length="30" class="grow"/><uie:ColorField name="color" show-alpha="false"/></ui:VisualElement>
-          <ui:SliderInt name="interval" label="Sync (ms)" low-value="5" high-value="100" show-input-field="true"/>
           <ui:VisualElement name="guests">
+            <ui:Label class="section" text="Host settings"/>
+            <ui:SliderInt name="interval" label="Network interval (ms)" low-value="5" high-value="100" show-input-field="true"/>
             <ui:SliderInt name="maximum" label="Max guests" low-value="1" high-value="32" show-input-field="true"/>
             <ui:Toggle name="viewers" text="New guests start as viewers"/>
           </ui:VisualElement>
-          <ui:Toggle name="scripts" text="Sync installed MonoBehaviour fields"/>
         </ui:VisualElement>
         <ui:VisualElement class="row"><ui:TextField name="password" label="Password" is-password-field="true" class="grow"/><ui:Button name="reveal" text="Show"/></ui:VisualElement>
-        <ui:Label class="hint wrap" text="Passwords stay in memory. Traffic is authenticated and unencrypted. Use a trusted LAN or VPN."/>
+        <ui:Label class="hint wrap" text="Passwords stay in memory. Traffic is encrypted and authenticated. Use a trusted LAN or VPN."/>
         <ui:Label name="check" class="wrap"/>
         <ui:Button name="launch" class="primary"/>
         <ui:Button name="quickTest" text="Host + Open Second Editor" tooltip="Start a local Edit Mode session with a separate project copy. Configure it under Test."/>
+        <ui:Button name="projectCopy" text="Download Project"/>
         <ui:Label name="transferHint" class="hint wrap"/>
         <ui:Button name="downloaded" text="Show downloaded project"/>
       </ui:VisualElement>
@@ -53,12 +56,13 @@
           <ui:Label name="details" class="wrap"/>
           <ui:ProgressBar name="progress" high-value="1"/>
           <ui:Label name="stats" class="wrap hint"/>
+          <ui:VisualElement name="liveList"/>
         </ui:VisualElement>
         <ui:VisualElement name="backups" class="row"><ui:Button name="backup" text="Back up scene now"/><ui:Button name="show" text="Show backups"/></ui:VisualElement>
       </ui:VisualElement>
       <ui:Label name="recent" class="hint wrap"/>
     </ui:ScrollView>
-    <ui:ScrollView name="peoplePage" class="page"><ui:VisualElement name="roster"/></ui:ScrollView>
+    <ui:ScrollView name="peoplePage" class="page"><ui:VisualElement name="workspaces"/><ui:VisualElement name="roster"/></ui:ScrollView>
     <ui:ScrollView name="testPage" class="page">
       <ui:Label text="Second Editor" class="title"/>
       <ui:Label name="testIntro" class="hint wrap"/>
@@ -74,8 +78,7 @@
       <ui:VisualElement name="testControls">
         <ui:VisualElement class="card">
           <ui:Label text="Local session" class="section"/>
-          <ui:Toggle name="testAssets" text="Share and import scene assets"/>
-          <ui:Toggle name="testFields" text="Sync installed MonoBehaviour fields"/>
+          <ui:DropdownField name="testMode" label="Sync mode"/>
           <ui:Label class="hint wrap" text="Only this computer can connect. PavX chooses the port and a temporary password. Live edits affect both scenes."/>
         </ui:VisualElement>
         <ui:Button name="localLaunch" class="primary" text="Host + Open Client"/>

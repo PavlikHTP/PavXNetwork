@@ -78,9 +78,10 @@ internal sealed class PavXLocalCopy
         var files = new List<(string name, long size, DateTime write)>();
         long total = 0, copied = 0;
         Status = "Indexing saved files…";
+        var ignore=PavXProjectPaths.Ignore.Load(Source);
         foreach (string dir in PavXProjectPaths.Roots)
         {
-            foreach (string name in PavXProjectPaths.Walk(Source,dir))
+            foreach (string name in PavXProjectPaths.Walk(Source,dir,ignore))
             {
                 token.ThrowIfCancellationRequested();
                 var item = new FileInfo(Path.Combine(Source,name));
@@ -126,6 +127,7 @@ internal sealed class PavXLocalCopy
                 }
             }
             token.ThrowIfCancellationRequested();
+            if(ignore.Team.Length>0)File.WriteAllText(Path.Combine(stage,".pavxignore"),ignore.Team);
             FixLocalPackages(stage);
             if (!File.Exists(Path.Combine(stage,"ProjectSettings","ProjectVersion.txt")))
                 throw new IOException("ProjectVersion.txt is missing.");

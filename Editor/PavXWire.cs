@@ -6,25 +6,37 @@ using System.Text;
 using LiteNetLib;
 using LiteNetLib.Utils;
 
-// Authenticated, ordered transport. Contents are visible on the network.
+// Authenticated, ordered transport. Encrypted application payloads.
 public sealed class PavXWire
 {
     readonly bool host;
     readonly byte[] secret;
     readonly Dictionary<NetPeer,Link> links = new Dictionary<NetPeer,Link>();
     readonly Action<NetPeer> joined;
+    readonly byte[] settings;
+    readonly Func<byte[],bool> approve;
     readonly Action<NetPeer,NetDataReader> receive;
     sealed class Link
     {
-        public byte[] challenge, key;
-        public long sent, received;
-        public bool ready;
+        public byte[] challenge, key, encrypt, decrypt, sign, verify;
+        public void Derive(bool server)
+        {
+            encrypt=PavXCipher.Key(key,server?"host enc":"guest enc");
+            decrypt=PavXCipher.Key(key,server?"guest enc":"host enc");
+            sign=PavXCipher.Key(key,server?"host mac":"guest mac");
+            verify=PavXCipher.Key(key,server?"guest mac":"host mac");
+        }
+        public readonly long[] sent=new long[2], received=new long[2];
+        public bool ready, awaitingApproval;
         public double started, window;
         public int bytes, packets;
     }
 
-    public PavXWire(bool host,string password,Action<NetPeer> joined,Action<NetPeer,NetDataReader> receive)
+    public PavXWire(bool host,string password,Action<NetPeer> joined,Action<NetPeer,NetDataReader> receive,
+        byte[] settings,Func<byte[],bool> approve)
     {
+        this.settings=settings;
+        this.approve=approve;
         this.host=host;
         this.joined=joined;
         this.receive=receive;
@@ -58,11 +70,16 @@ public sealed class PavXWire
         link.challenge=RandomBytes();
         peer.Send(link.challenge,DeliveryMethod.ReliableOrdered);
     }
+    internal string AssetSecret(NetPeer peer)
+    {
+        var label=Encoding.ASCII.GetBytes("PavX asset download v1");
+        return Convert.ToBase64String(Mac(links[peer].key,label,label.Length));
+    }
     public void Close(NetPeer peer) => links.Remove(peer);
     public void Expire(double now)
     {
         foreach(var item in new List<KeyValuePair<NetPeer,Link>>(links))
-            if(!item.Value.ready && now-item.Value.started>12) item.Key.Disconnect();
+            if(!item.Value.ready && now-item.Value.started>(item.Value.awaitingApproval?180:12)) item.Key.Disconnect();
     }
     static byte[] Combine(byte[] a,byte[] b)
     {
@@ -71,11 +88,12 @@ public sealed class PavXWire
         Buffer.BlockCopy(b,0,result,a.Length,b.Length);
         return result;
     }
-    public void Read(NetPeer peer,NetDataReader reader,double now)
+    public void Read(NetPeer peer,NetDataReader reader,double now,byte lane)
     {
         if(!links.TryGetValue(peer,out var link)) return;
+        if(lane>1 || (lane!=0 && !link.ready))throw new FormatException("Invalid channel");
         if(now-link.window>=1){link.window=now;link.bytes=link.packets=0;}
-        if(reader.AvailableBytes>131072 || (link.bytes+=reader.AvailableBytes)>32*1024*1024 || ++link.packets>60000)
+        if(reader.AvailableBytes>262144 || (link.bytes+=reader.AvailableBytes)>64*1024*1024 || ++link.packets>120000)
             throw new InvalidOperationException("Traffic limit exceeded");
         var data=reader.GetRemainingBytes();
         if(link.key==null)
@@ -86,6 +104,7 @@ public sealed class PavXWire
                 var nonce=RandomBytes();
                 var seed=Combine(data,nonce);
                 link.key=Mac(secret,seed,seed.Length);
+                link.Derive(host);
                 peer.Send(Combine(nonce,Mac(link.key,nonce,32)),DeliveryMethod.ReliableOrdered);
                 return;
             }
@@ -94,38 +113,53 @@ public sealed class PavXWire
             Buffer.BlockCopy(data,0,client,0,32);
             var pair=Combine(link.challenge,client);
             link.key=Mac(secret,pair,pair.Length);
+            link.Derive(host);
             if(!Valid(Mac(link.key,client,32),data,32)) throw new FormatException("Authentication failed");
+            // Wait for explicit acceptance before starting the host snapshot.
+            link.awaitingApproval=true;
+            link.started=now;
             link.ready=true;
-            Send(peer,Array.Empty<byte>());
-            joined(peer);
+            Send(peer,settings);
+            link.ready=false;
             return;
         }
         int end=data.Length-32;
-        if(end<9 || data[0]!=(host?0:1) || BitConverter.ToInt64(data,1)!=link.received+1 ||
-            !Valid(Mac(link.key,data,end),data,end)) throw new FormatException("Invalid authenticated frame");
-        link.received++;
+        if(end<9 || data[0]!=((host?0:1)+2*lane) || BitConverter.ToInt64(data,1)!=link.received[lane]+1 ||
+            !Valid(Mac(link.verify,data,end),data,end)) throw new FormatException("Invalid authenticated frame");
+        link.received[lane]++;
+        var body=PavXCipher.Open(link.decrypt,data,9,end-9);
         if(!link.ready)
         {
-            if(end!=9) throw new FormatException("Expected welcome");
+            if(host)
+            {
+                if(!link.awaitingApproval || body.Length!=0)throw new FormatException("Expected session acceptance");
+                link.awaitingApproval=false;
+            }
+            else
+            {
+                if(body.Length!=4)throw new FormatException("Expected host settings");
+                if(!approve(body)){peer.Disconnect();return;}
+                link.ready=true;
+                Send(peer,Array.Empty<byte>());
+            }
             link.ready=true;
             joined(peer);
             return;
         }
-        var body=new byte[end-9];
-        Buffer.BlockCopy(data,9,body,0,body.Length);
         receive(peer,new NetDataReader(body));
     }
-    public void Send(NetPeer peer,byte[] bytes)
+    public void Send(NetPeer peer,byte[] bytes,byte lane=0)
     {
         if(!links.TryGetValue(peer,out var link)||!link.ready) return;
-        if(bytes.Length>131031) throw new ArgumentOutOfRangeException(nameof(bytes));
+        if(bytes.Length>262071) throw new ArgumentOutOfRangeException(nameof(bytes));
+        bytes=PavXCipher.Seal(link.encrypt,bytes,bytes.Length);
         var packet=new byte[bytes.Length+41];
-        packet[0]=(byte)(host?1:0);
-        Buffer.BlockCopy(BitConverter.GetBytes(++link.sent),0,packet,1,8);
+        packet[0]=(byte)((host?1:0)+2*lane);
+        Buffer.BlockCopy(BitConverter.GetBytes(++link.sent[lane]),0,packet,1,8);
         Buffer.BlockCopy(bytes,0,packet,9,bytes.Length);
         int end=packet.Length-32;
-        Buffer.BlockCopy(Mac(link.key,packet,end),0,packet,end,32);
-        peer.Send(packet,DeliveryMethod.ReliableOrdered);
+        Buffer.BlockCopy(Mac(link.sign,packet,end),0,packet,end,32);
+        peer.Send(packet,lane,DeliveryMethod.ReliableOrdered);
     }
 }
 #endif

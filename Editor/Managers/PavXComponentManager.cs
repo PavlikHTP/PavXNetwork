@@ -23,16 +23,16 @@ public static class PavXComponentManager
 
         if (target is GameObject go)
         {
-            if (go.scene!=PavXRecovery.Live || go.name.StartsWith(PavXTags.RemoteCameraPrefix)) continue;
+            if (!PavXContexts.Contains(go) || go.name.StartsWith(PavXTags.RemoteCameraPrefix)) continue;
             statesToSync.Add(go);
         }
         else if (target is Transform t)
         {
-            if(t.gameObject.scene==PavXRecovery.Live) objectsToSync.Add(t.gameObject);
+            if(PavXContexts.Contains(t.gameObject)) objectsToSync.Add(t.gameObject);
         }
         else if (target is Component comp && !(comp is PavXIdentity))
         {
-            if (comp.gameObject.scene!=PavXRecovery.Live) continue;
+            if (!PavXContexts.Contains(comp.gameObject)) continue;
             if (comp is MonoBehaviour && !PavXGuard.AllowScripts) continue;
             using var so = new SerializedObject(comp);
             string path = mod.currentValue.propertyPath;

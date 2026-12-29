@@ -35,7 +35,7 @@ public static class PavXPrefabs
     {
         if(!Core.Ready || !Selection.activeGameObject)return;
         var root=PrefabUtility.GetOutermostPrefabInstanceRoot(Selection.activeGameObject);
-        if(!root || root.scene!=PavXRecovery.Live){Debug.LogWarning("Select a live prefab instance.");return;}
+        if(!root || !PavXContexts.Contains(root) || PavXContexts.InPrefab(root)){Debug.LogWarning("Select a live prefab instance.");return;}
         var m=new PavXPrefab{Op=op,Id=GlobalIdManager.GetId(root,Core.LocalUser.Nick)};
         if(Core.IsServer) Execute(m,-1);
         else if(op!="apply")Core.SendMessage(m);
@@ -63,7 +63,7 @@ public static class PavXPrefabs
     public static bool Execute(PavXPrefab m,int actor)
     {
         var root=GlobalIdManager.GetObject(m.Id);
-        if(!Core.IsServer || !root || root.scene!=PavXRecovery.Live ||
+        if(!Core.IsServer || !root || !PavXContexts.Contains(root) || PavXContexts.InPrefab(root) ||
            root!=PrefabUtility.GetOutermostPrefabInstanceRoot(root) ||
            !PavXSession.Allow(actor,m.Id,true) || PavXGuard.ReadOnly.Contains(actor))return false;
         string path=PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(root);
@@ -85,7 +85,6 @@ public static class PavXPrefabs
                             UnityEngine.Object.DestroyImmediate(identity);
                     }
                     PrefabUtility.ApplyPrefabInstance(root,InteractionMode.AutomatedAction);
-                    PavXAssets.Invalidate(path);
                     Core.SendMessage(new PavXPrefab{Op="apply",Guid=AssetDatabase.AssetPathToGUID(path)});
                     break;
                 case "revert":
@@ -101,7 +100,6 @@ public static class PavXPrefabs
         finally
         {
             Core.IsInternalHierarchyChange=Core.IsApplyingRemoteChange=false;
-            foreach(var x in before) if(x.go)GlobalIdManager.RegisterCustomId(x.id,x.go,x.nick);
             PavXHierarchyManager.RefreshCache();
         }
         PavXGuard.Commit(actor,new ObjectStateMessage{Id=m.Id});

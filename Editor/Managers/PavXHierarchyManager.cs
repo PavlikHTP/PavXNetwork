@@ -7,22 +7,23 @@ using System.Collections.Generic;
 public static class PavXHierarchyManager
 {
     private static HashSet<string> _knownHierarchyIds = new HashSet<string>();
-    private static Dictionary<string, (string parentId, int index)> _hierarchyStateCache = new Dictionary<string, (string, int)>();
+    private static Dictionary<string, (string parentId, int index, string context)> _hierarchyStateCache = new();
+    internal static string ContextOf(string id)=>!string.IsNullOrEmpty(id) && _hierarchyStateCache.TryGetValue(id,out var state)?state.context:"";
     public static int Count => _knownHierarchyIds.Count;
     static readonly HashSet<EntityId> dirty = new HashSet<EntityId>();
     static readonly Dictionary<EntityId,string> reverse = new Dictionary<EntityId,string>();
     static bool queued;
     public static GameObject[] SceneObjects()
     {
-        var scene=PavXRecovery.Live;
+
         var list=new List<GameObject>();
-        if(!scene.IsValid()||!scene.isLoaded)return list.ToArray();
+        foreach(var scene in PavXContexts.Scenes)
         foreach(var root in scene.GetRootGameObjects())
             foreach(var t in root.GetComponentsInChildren<Transform>(true))
                 if(Eligible(t.gameObject))list.Add(t.gameObject);
         return list.ToArray();
     }
-    static bool Eligible(GameObject go) => go && go.scene==PavXRecovery.Live &&
+    static bool Eligible(GameObject go) => go && PavXContexts.Contains(go) &&
         go.hideFlags==HideFlags.None && !go.name.StartsWith(PavXTags.RemoteCameraPrefix);
 
     public static void Track(ref ObjectChangeEventStream stream)
@@ -66,7 +67,7 @@ public static class PavXHierarchyManager
     {
         var t=go.transform;
         var parent=t.parent?GlobalIdManager.GetId(t.parent.gameObject,PavXNetworkCore.LocalUser.Nick):"";
-        _hierarchyStateCache[id]=(parent,t.GetSiblingIndex());
+        _hierarchyStateCache[id]=(parent,t.GetSiblingIndex(),PavXContexts.Id(go));
     }
 
     public static void Order(GameObject[] all)
@@ -95,7 +96,7 @@ public static class PavXHierarchyManager
         {
             var path = AssetDatabase.GUIDToAssetPath(key.Substring(5));
             var asset = AssetDatabase.LoadAssetAtPath<GameObject>(path);
-            if (asset) return (GameObject)PrefabUtility.InstantiatePrefab(asset);
+            if (asset) return (GameObject)PrefabUtility.InstantiatePrefab(asset,PavXContexts.SceneFor(msg.Context));
             Debug.LogWarning("[PavX] Missing prefab " + key + ". Check Assets and .meta files.");
         }
         if (key.StartsWith("child:"))
@@ -106,7 +107,7 @@ public static class PavXHierarchyManager
                     if (PrefabKey(child.gameObject) == key && !GlobalIdManager.IsRegistered(child.gameObject))
                         return child.gameObject;
         }
-        return new GameObject("Remote_Object");
+        return msg.UI?new GameObject("Remote_Object",typeof(RectTransform)):new GameObject("Remote_Object");
     }
 
     public static void RefreshCache()
@@ -125,7 +126,7 @@ public static class PavXHierarchyManager
             reverse[go.GetEntityId()]=id;
             PavXSession.Remember(go);
             string pId = go.transform.parent ? GlobalIdManager.GetId(go.transform.parent.gameObject, PavXNetworkCore.LocalUser.Nick) : "";
-            _hierarchyStateCache[id] = (pId, go.transform.GetSiblingIndex());
+            _hierarchyStateCache[id] = (pId, go.transform.GetSiblingIndex(),PavXContexts.Id(go));
         }
     }
 
@@ -174,7 +175,7 @@ public static class PavXHierarchyManager
 
         if (_knownHierarchyIds.Add(id))
         {
-            _hierarchyStateCache[id] = (currentParentId, currentIndex);
+            _hierarchyStateCache[id] = (currentParentId, currentIndex,PavXContexts.Id(go));
             reverse[go.GetEntityId()]=id;
             PavXSession.Remember(go);
             SendSpawn(go);
@@ -184,10 +185,10 @@ public static class PavXHierarchyManager
 
         if (_hierarchyStateCache.TryGetValue(id, out var lastState))
         {
-            if (lastState.parentId != currentParentId || lastState.index != currentIndex)
+            if (lastState.parentId != currentParentId || lastState.index != currentIndex || lastState.context!=PavXContexts.Id(go))
             {
-                PavXNetworkCore.SendMessage(new HierarchyMoveObjectMessage { ObjId = id, ParentId = currentParentId, SiblingIndex = currentIndex });
-                _hierarchyStateCache[id] = (currentParentId, currentIndex);
+                PavXNetworkCore.SendMessage(new HierarchyMoveObjectMessage { Context=PavXContexts.Id(go), ObjId = id, ParentId = currentParentId, SiblingIndex = currentIndex });
+                _hierarchyStateCache[id] = (currentParentId, currentIndex,PavXContexts.Id(go));
             }
         }
     }
@@ -203,6 +204,7 @@ private static void SendSpawn(GameObject go)
 
     PavXNetworkCore.SendMessage(new ObjectSpawnMessage
     {
+        Context = PavXContexts.Id(go),
         GlobalId = GlobalIdManager.GetId(go, PavXNetworkCore.LocalUser.Nick),
         AssetPath = path,
         ParentId = t.parent ? GlobalIdManager.GetId(t.parent.gameObject, PavXNetworkCore.LocalUser.Nick) : string.Empty,
@@ -246,10 +248,25 @@ private static void SendSpawn(GameObject go)
         if (string.IsNullOrEmpty(globalId) || go == null) return;
 
         _knownHierarchyIds.Add(globalId);
-        _hierarchyStateCache[globalId] = (parentId ?? "", index);
+        _hierarchyStateCache[globalId] = (parentId ?? "", index,PavXContexts.Id(go));
+        PavXSession.Remember(go);
         reverse[go.GetEntityId()]=globalId;
     }
     
+    internal static void Detach(string context,bool keepLocks=false)
+    {
+        foreach(var pair in new List<KeyValuePair<EntityId,string>>(reverse))
+        {
+            if(!_hierarchyStateCache.TryGetValue(pair.Value,out var state) || state.context!=context)continue;
+            dirty.Remove(pair.Key);
+            _knownHierarchyIds.Remove(pair.Value);
+            _hierarchyStateCache.Remove(pair.Value);
+            reverse.Remove(pair.Key);
+            GlobalIdManager.ClearCache(pair.Key);
+            PavXSession.Detach(pair.Key,pair.Value,keepLocks);
+        }
+    }
+
     public static void RemoveObject(string globalId)
     {
         GameObject obj = GlobalIdManager.GetObject(globalId);

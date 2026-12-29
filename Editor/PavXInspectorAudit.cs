@@ -15,9 +15,9 @@ public static class PavXInspectorAudit
             return;
         }
         int ok = 0, skipped = 0, failed = 0;
-        var processor = new NetPacketProcessor(48000);
+        var processor = new NetPacketProcessor(96000);
         ComponentUpdateMessage received = null;
-        processor.SubscribeReusable<ComponentUpdateMessage>(m => received = m);
+        processor.SubscribeNetSerializable<ComponentUpdateMessage>(m => received = m);
         var writer = new NetDataWriter();
         foreach (var comp in root.GetComponentsInChildren<Component>(true))
         {
@@ -56,10 +56,11 @@ public static class PavXInspectorAudit
                         }
                         writer.Reset();
                         received = null;
-                        processor.Write(writer, new ComponentUpdateMessage {
+                        var message = new ComponentUpdateMessage {
                             ObjectId = "audit", PropertyPath = p.propertyPath,
                             ComponentType = comp.GetType().AssemblyQualifiedName, Value = value
-                        });
+                        };
+                        processor.WriteNetSerializable(writer,ref message);
                         processor.ReadAllPackets(new NetDataReader(writer.CopyData()));
                         scratch.Update();
                         var q = scratch.FindProperty(received.PropertyPath);

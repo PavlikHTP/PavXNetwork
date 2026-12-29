@@ -90,11 +90,11 @@ public static class PavXSelectionHandler
             {
                 if (obj is GameObject go)
                 {
-                    if (go.scene!=PavXRecovery.Live || go.name.StartsWith(PavXTags.RemoteCameraPrefix)) continue;
+                    if (!PavXContexts.Contains(go) || go.name.StartsWith(PavXTags.RemoteCameraPrefix)) continue;
                     if (IsObjectLocked(go.GetEntityId(), out _)) continue;
                     string id = GlobalIdManager.GetId(go, PavXNetworkCore.LocalUser.Nick);
                     if (!string.IsNullOrEmpty(id)) selectedIds.Add(id);
-                    if (selectedIds.Count == 2048) break;
+                    if (selectedIds.Count == 4096) break;
                 }
             }
             PavXNetworkCore.SendMessage(new SelectionMessage { GlobalIds = selectedIds.ToArray() });

@@ -12,12 +12,7 @@ using Core=PavXNetworkCore;
 public class PavXNetworkWindow : EditorWindow
 {
     const string Last="PavX.Network.LastProfile.";
-    static readonly string[] Modes={"Scene Only","Scene + Assets","Full Project Sync"};
-    static readonly string[] Descriptions={
-        "Live edits only. Use matching local assets, scripts and layers.",
-        "Live edits and automatic import of supported dependencies. Enable on both ends. Scripts and DLLs are excluded.",
-        "One saved project copy per connection. Includes code, plug-ins, shaders and settings. No live edits or automatic opening."
-    };
+    static readonly string[] Modes={"Scene Only","Collaborative Project"};
     [NonSerialized] PavXConfigData config;
     [NonSerialized] string password="";
     string profile, feedback="", error="";
@@ -49,7 +44,7 @@ public class PavXNetworkWindow : EditorWindow
     static bool Running => Core.Manager?.IsRunning==true;
     static bool Busy => Running || PavXProject.Active;
     string ProfileKey => Last+Application.dataPath;
-    bool Full => config.mode==PavXMode.FullProject;
+    bool Collaborative => config.mode==PavXMode.CollaborativeProject;
 
     [MenuItem("PavX/Network Control")]
     public static void ShowWindow() => GetWindow<PavXNetworkWindow>("PavX Network");
@@ -142,16 +137,27 @@ public class PavXNetworkWindow : EditorWindow
         Bind<string>("ip",x=>config.ip=x);
         Bind<int>("port",x=>config.port=x);
         Q<DropdownField>("mode").choices=Modes.ToList();
-        Bind<string>("mode",x=>config.mode=(PavXMode)Array.IndexOf(Modes,x));
+        Q<DropdownField>("testMode").choices=Modes.ToList();
+        void SelectMode(string value)
+        {
+            int index=Array.IndexOf(Modes,value);
+            if(index<0)return;
+            config.mode=(PavXMode)index;
+            Set("mode",value);
+            Set("testMode",value);
+        }
+        Bind<string>("mode",SelectMode);
+        Bind<string>("testMode",SelectMode);
         Bind<string>("nick",x=>config.nickname=x);
         Bind<Color>("color",x=>config.userColor=x);
         Bind<int>("interval",x=>config.syncInterval=x);
         Bind<int>("maximum",x=>config.maxPlayers=x);
         Bind<bool>("viewers",x=>config.viewers=x);
-        Bind<bool>("scripts",x=>config.allowScripts=x);
+        Button("projectHistory",PavXTeamWindow.Open);
         Q<TextField>("password").RegisterValueChangedCallback(evt=>{password=evt.newValue;Refresh();});
         Button("reveal",()=>Mask(!Q<TextField>("password").isPasswordField));
         Button("launch",()=>{if(!Busy && !PavXLocalTest.Copying && Check()==null) Launch();Refresh();});
+        Button("projectCopy",()=>{if(!Busy && !PavXLocalTest.Copying && Check(true)==null) Launch(true);Refresh();});
         Button("quickTest",QuickTest);
         Button("localLaunch",()=>OpenClient(true));
         Button("openOnly",()=>OpenClient(false));
@@ -245,12 +251,12 @@ public class PavXNetworkWindow : EditorWindow
         Set("ip",config.ip);
         Set("port",config.port);
         Set("mode",Modes[(int)config.mode]);
+        Set("testMode",Modes[(int)config.mode]);
         Set("nick",config.nickname);
         Set("color",config.userColor);
         Set("interval",config.syncInterval);
         Set("maximum",config.maxPlayers);
         Set("viewers",config.viewers);
-        Set("scripts",config.allowScripts);
         Set("password",password);
         Mask(true);
         Refresh();
@@ -261,8 +267,7 @@ public class PavXNetworkWindow : EditorWindow
         {
             error="";
             // The menu can open a new window before Unity builds its visual tree.
-            PavXLocalTest.Start(connect,shell != null && Q<Toggle>("testAssets").value,
-                shell != null && Q<Toggle>("testFields").value);
+            PavXLocalTest.Start(connect,Collaborative);
         }
         catch(Exception e){Report(e);}
         if(shell!=null) Refresh();
@@ -320,7 +325,8 @@ public class PavXNetworkWindow : EditorWindow
             Q<Button>("scan").SetEnabled(!busy||Core.Ready);
             return;
         }
-        if(tab==1){PavXPresence.Roster(shell.Q("roster"));return;}
+        if(tab==1){PavXContexts.Render(shell.Q("workspaces"));PavXPresence.Roster(shell.Q("roster"));return;}
+        Label("teamStatus",PavXTeam.Status);
         Visible("setup",!busy);
         Visible("dashboard",busy);
         Label("recent",string.Join("\n",PavXLogManager.Logs.Reverse().Take(busy?5:1).Select(l=>l.time+"   "+l.msg)));
@@ -331,26 +337,34 @@ public class PavXNetworkWindow : EditorWindow
             Q<Button>("host").EnableInClassList("active",host);
             Q<Button>("join").EnableInClassList("active",!host);
             Visible("ip",!host);
-            Q<IntegerField>("port").label=Full?"TCP port":"UDP port";
-            Label("description",Descriptions[(int)config.mode]);
-            Visible("live",!Full);
+            Visible("mode",host);
+            Q<IntegerField>("port").label=host?"Port":"Host port";
+            Label("description",!host?"The host chooses the mode. Review permissions before joining.":
+                Collaborative?"Sync saved project files, auto-save supported assets and edit installed MonoBehaviour fields. Changes are recorded locally.":
+                "Live scene edits over UDP. Use matching local assets, scripts and layers.");
             Visible("guests",host);
             string issue=Check();
             Label("check",issue??"Ready to connect");
             var launch=Q<Button>("launch");
             launch.SetEnabled(issue==null && !PavXLocalTest.Copying);
-            launch.text=Full?(host?"Share project copy":"Download / resume"):(host?"Start host":"Join session");
-            Visible("quickTest",!PavXLocalTest.IsClient);
+            launch.text=host?"Start host":"Join session";
+            Visible("quickTest",host && !PavXLocalTest.IsClient);
             Q<Button>("quickTest").SetEnabled(CanQuickTest());
-            Visible("transferHint",Full);
-            Label("transferHint",(host?"Save the project before sharing.":"Choose the same parent folder outside Unity projects to resume. Review the copy before opening.")+"\n"+PavXProject.LastStats);
+            var copy=Q<Button>("projectCopy");
+            copy.text=host?"Share Project Copy":"Download Project";
+            copy.SetEnabled(Check(true)==null && !PavXLocalTest.Copying);
+            copy.tooltip="One-time TCP transfer of saved files, including code and settings. Uses the same port and password.";
+            Label("transferHint",PavXProject.LastStats??"");
+            Visible("transferHint",!string.IsNullOrEmpty(PavXProject.LastStats));
             Visible("downloaded",PavXProject.Folder!=null);
             return;
         }
-        Label("modeTitle",transfer?Modes[2]:PavXAssets.Enabled?Modes[1]:Modes[0]);
+        Label("modeTitle",transfer?"Project Copy":!Core.IsServer && Core.Peers.Count==0?"Connecting…":
+            $"{Modes[PavXTeam.Enabled?1:0]}   ·   {Core.SyncIntervalMs} ms   ·   Scripts {(PavXGuard.AllowScripts?"on":"off")}");
         Visible("backups",!transfer);
         Q<Button>("backup").SetEnabled(Core.Ready);
         Visible("progress",transfer);
+        PavXAssets.RenderLive(shell.Q("liveList"),!transfer && Core.Ready);
         if(transfer)
         {
             Label("details",PavXProject.Status);
@@ -361,8 +375,8 @@ public class PavXNetworkWindow : EditorWindow
         }
         else
         {
-            Label("details",$"{(Core.IsServer?"Hosting":PavXRecovery.Status)}   ·   UDP {Core.Manager.LocalPort}\n{PavXHierarchyManager.Count:N0} scene objects");
-            Label("stats",PavXAssets.Enabled?$"{PavXAssets.Imported} imported   ·   {PavXAssets.ReceivedBytes/1048576d:N1} MiB\n{PavXAssets.Receiving} incoming   ·   {PavXAssets.Queued} queued":"Local assets only");
+            Label("details",$"{(Core.IsServer?"Hosting":PavXRecovery.Status)}   ·   {(PavXTeam.Enabled && Core.IsServer?"UDP + TCP":"UDP")} {Core.Manager.LocalPort}\n{PavXHierarchyManager.Count:N0} scene objects{PavXTerrain.Status}");
+            Label("stats",PavXTeam.Enabled?PavXTeam.Stats:"Local assets only");
         }
     }
     void Report(Exception ex)
@@ -396,18 +410,18 @@ public class PavXNetworkWindow : EditorWindow
         }
         catch(Exception ex){Report(ex);}
     }
-    string Check()
+    string Check(bool copy=false)
     {
         if(EditorApplication.isPlayingOrWillChangePlaymode)return "Use Edit Mode.";
         if(config.port<1 || config.port>65535)return "Enter a port between 1 and 65535.";
         string ip=config.ip?.Trim()??"";
         if(!config.host && ip!="localhost" && (ip.Split('.').Length!=4 || !IPAddress.TryParse(ip,out var address) ||
             address.AddressFamily!=System.Net.Sockets.AddressFamily.InterNetwork))return "Enter a host IPv4 address.";
-        if(!Full && (string.IsNullOrWhiteSpace(config.nickname) || config.nickname.Length>30))return "Use a nickname of 1–30 characters.";
+        if(!copy && (string.IsNullOrWhiteSpace(config.nickname) || config.nickname.Length>30))return "Use a nickname of 1–30 characters.";
         if(string.IsNullOrWhiteSpace(password) || password.Length<12)return "Use a unique session password of at least 12 characters.";
         return null;
     }
-    void Launch()
+    void Launch(bool copy=false)
     {
         Mask(true);
         if(dirty && !Save())return;
@@ -415,14 +429,14 @@ public class PavXNetworkWindow : EditorWindow
         {
             error="";
             string ip=config.ip?.Trim()??"";
-            if(Full){PavXProject.Start(config.host,ip,config.port,password);return;}
-            if((config.mode==PavXMode.SceneAssets || config.allowScripts) &&
-                !EditorUtility.DisplayDialog("Trust this team?","Enabled options allow remote asset imports or updates to installed scripts. Only connect to trusted participants.","Continue","Cancel"))return;
-            PavXAssets.Enabled=config.mode==PavXMode.SceneAssets;
-            PavXGuard.AllowScripts=config.allowScripts;
+            if(copy){PavXProject.Start(config.host,ip,config.port,password);return;}
+            if(!config.host){Core.Connect(ip,config.port,password,config.nickname,config.userColor);return;}
+            if(Collaborative && !EditorUtility.DisplayDialog("Start Collaborative Project?",PavXTeam.Warning+
+                "\nSupported assets auto-save. Editors can change installed MonoBehaviour fields. Back up your project first.","Start host","Cancel"))return;
+            PavXTeam.Configure(Collaborative);
             PavXGuard.GuestsReadOnly=config.viewers;
-            if(config.host)Core.StartHost(config.port,password,config.nickname,config.userColor,config.maxPlayers,config.syncInterval);
-            else Core.Connect(ip,config.port,password,config.nickname,config.userColor,config.syncInterval);
+            Core.StartHost(config.port,password,config.nickname,config.userColor,config.maxPlayers,config.syncInterval);
+
         }
         catch(Exception ex){Report(ex);}
     }

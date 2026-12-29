@@ -13,6 +13,8 @@ public class ObjectSpawnMessage : INetSerializable
         HasRotation = 1 << 2
     }
 
+    public bool UI {get;set;}
+    public string Context { get; set; }
     public string GlobalId { get; set; }
     public string AssetPath { get; set; }
     public string ParentId { get; set; }
@@ -34,6 +36,8 @@ public class ObjectSpawnMessage : INetSerializable
         if (RX != 0 || RY != 0 || RZ != 0 || RW != 1) flags |= SpawnFlags.HasRotation;
 
         writer.Put((byte)flags);
+        writer.Put(UI);
+        writer.Put(Context ?? "");
         writer.Put(GlobalId ?? string.Empty);
         writer.Put(OwnerNick ?? string.Empty);
         writer.Put(SiblingIndex);
@@ -51,6 +55,8 @@ public class ObjectSpawnMessage : INetSerializable
     public void Deserialize(NetDataReader reader)
     {
         SpawnFlags flags = (SpawnFlags)reader.GetByte();
+        UI=reader.GetBool();
+        Context = reader.GetString();
         GlobalId = reader.GetString();
         OwnerNick = reader.GetString();
         SiblingIndex = reader.GetInt();

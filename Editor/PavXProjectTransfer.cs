@@ -14,8 +14,7 @@ using static PavXProjectChannel;
 // Runs on one worker. No Unity APIs or writes to previous copies.
 internal sealed class PavXProjectTransfer
 {
-    const long Limit = 128L << 30;
-    const int MaxFiles = 500000, MaxEntries = 1024, BatchBytes = 16*Capacity;
+    const int MaxFiles = 1000000, MaxEntries = 1024, BatchBytes = 16*Capacity;
     readonly UTF8Encoding Utf8 = new UTF8Encoding(false,true);
     readonly CancellationTokenSource cancel = new CancellationTokenSource();
     readonly byte[] batch = new byte[BatchBytes];
@@ -117,14 +116,15 @@ internal sealed class PavXProjectTransfer
     {
         Status="Indexing saved files";
         var files=new List<(string name,long size,long stamp)>();
+        var ignore=Ignore.Load(root);
         foreach(var dir in Roots)
-        foreach(var name in Walk(root,dir))
+        foreach(var name in Walk(root,dir,ignore))
         {
             Check();
             var item=new FileInfo(CheckedPath(root,name,false));
-            if(item.Length>Limit-total || count>=MaxFiles)throw new IOException("Project exceeds 128 GiB or 500,000 files");
+            if(count>=MaxFiles)throw new IOException("Project exceeds 1,000,000 files");
             files.Add((name,item.Length,item.LastWriteTimeUtc.Ticks));
-            total+=item.Length;
+            total=checked(total+item.Length);
             count++;
         }
         if(!files.Any(x=>x.name=="ProjectSettings/ProjectVersion.txt"))throw new IOException("Missing Unity project version");
@@ -229,8 +229,8 @@ internal sealed class PavXProjectTransfer
         channel.Receive(Op.Summary,12);
         count=BitConverter.ToInt32(channel.Data,0);
         total=BitConverter.ToInt64(channel.Data,4);
-        if(count<1 || count>MaxFiles || total<0 || total>Limit)throw new InvalidDataException("Invalid project size");
-        if(new DriveInfo(Path.GetPathRoot(root)).AvailableFreeSpace<total+64*1024*1024)
+        if(count<1 || count>MaxFiles || total<0)throw new InvalidDataException("Invalid project size");
+        if(new DriveInfo(Path.GetPathRoot(root)).AvailableFreeSpace-64*1024*1024<total)
             throw new IOException("Insufficient free space for a separate copy");
         if(Directory.Exists(root) || File.Exists(root))throw new IOException("Destination exists");
         Directory.CreateDirectory(root);

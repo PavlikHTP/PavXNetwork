@@ -38,6 +38,11 @@ public static class PavXSession
         public int slot;
     }
 
+    internal static void Detach(EntityId key,string id,bool keepLocks)
+    {
+        entries.Remove(key);
+        if(!keepLocks) owners.Remove(id);
+    }
     public static void Forget(string id)
     {
         PavXGuard.ForgetTag(id);
@@ -79,7 +84,7 @@ public static class PavXSession
         var go=GlobalIdManager.GetObject(id);
         if (!go) return;
         var tr=go.transform;
-        Core.SendToPeer(peer,new HierarchyMoveObjectMessage { ObjId=id, ParentId=tr.parent ?
+        Core.SendToPeer(peer,new HierarchyMoveObjectMessage { Context=PavXContexts.Id(go), ObjId=id, ParentId=tr.parent ?
             GlobalIdManager.GetId(tr.parent.gameObject,Core.LocalUser.Nick) : "", SiblingIndex=tr.GetSiblingIndex() });
         Core.SendToPeer(peer,new TransformMessage { Id=id,PX=tr.position.x,PY=tr.position.y,PZ=tr.position.z,
             RX=tr.rotation.x,RY=tr.rotation.y,RZ=tr.rotation.z,RW=tr.rotation.w,
@@ -97,6 +102,7 @@ public static class PavXSession
     {
         owners.Clear();
         entries.Clear();
+        PavXTerrain.Reset();
         Loaded = false;
     }
 
@@ -106,7 +112,7 @@ public static class PavXSession
         foreach (var id in owners.Where(x => x.Value == actor || !GlobalIdManager.GetObject(x.Key)).Select(x => x.Key).ToArray())
             owners.Remove(id);
         foreach (var id in ids ?? Array.Empty<string>())
-            if (GlobalIdManager.GetObject(id) && !owners.ContainsKey(id)) owners.Add(id,actor);
+            if (GlobalIdManager.GetObject(id) is GameObject go && go && PavXContexts.CanSelect(actor,go) && !go.TryGetComponent<Terrain>(out _) && !owners.ContainsKey(id)) owners.Add(id,actor);
         if (actor >= 0)
             PavXSelectionHandler.UpdateRemoteSelection(actor, owners.Where(x => x.Value == actor).Select(x => x.Key).ToArray());
         Publish();
@@ -138,6 +144,7 @@ public static class PavXSession
     public static bool Allow(int actor, string id, bool subtree = false)
     {
         if (!Core.IsServer || string.IsNullOrEmpty(id)) return true;
+        if (PavXTerrain.Busy(id,actor,subtree)) return false;
         if (owners.TryGetValue(id,out var owner) && owner != actor) return false;
         if (!subtree) return true;
         var root = GlobalIdManager.GetObject(id);

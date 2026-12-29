@@ -90,7 +90,7 @@ public sealed class PavXEditorChecks : ScriptableObject
             });
             Check("UI",()=>{
                 var root=EditorWindow.GetWindow<PavXNetworkWindow>().rootVisualElement;
-                Require(root.Q<DropdownField>("mode").choices.Count==3 && root.Q<TextField>("password").isPasswordField &&
+                Require(root.Q<DropdownField>("mode").choices.SequenceEqual(new[]{"Scene Only","Collaborative Project"}) && root.Q<TextField>("password").isPasswordField &&
                     root.Q<ListView>("logs").virtualizationMethod==CollectionVirtualizationMethod.DynamicHeight &&
                     root.Q<Button>("launch") != null && root.Q<Button>("repair") != null);
             });
@@ -114,5 +114,6 @@ public sealed class PavXEditorChecks : ScriptableObject
             File.WriteAllText(Path.Combine(Path.GetTempPath(),"pavx-editor-checks.txt"),report);
             Debug.Log(report);
         }
+        if(result.Any(line=>line.StartsWith("FAIL ")))throw new Exception("PavX editor checks failed.");
     }
 }

@@ -8,8 +8,8 @@ using Kind = UnityEditor.SerializedPropertyType;
 internal static class PavXFieldTree
 {
     internal const string Prefix = "pavx-tree/1:";
-    const int MaxNodes = 2048;
-    const int MaxBytes = 48000;
+    const int MaxNodes = 4096;
+    const int MaxBytes = 96000;
 
     [Serializable]
     sealed class Tree { public List<Node> nodes = new(); }
@@ -83,12 +83,12 @@ internal static class PavXFieldTree
             if (value == null) continue;
             string path = field.propertyPath.Substring(root.propertyPath.Length);
             remaining -= path.Length + value.Length;
-            if (remaining < 0) throw new InvalidOperationException("Field exceeds 48 KB.");
+            if (remaining < 0) throw new InvalidOperationException("Field exceeds 96 KB.");
             tree.nodes.Add(new Node {path=path, kind=field.propertyType, value=value, binding=binding});
         } while (field.NextVisible(enter) && field.depth > root.depth);
         if (tree.nodes.Count == 0) return null;
         var text = Prefix + JsonUtility.ToJson(tree);
-        if (Encoding.UTF8.GetByteCount(text) > MaxBytes) throw new InvalidOperationException("Field exceeds 48 KB.");
+        if (Encoding.UTF8.GetByteCount(text) > MaxBytes) throw new InvalidOperationException("Field exceeds 96 KB.");
         return text;
     }
 

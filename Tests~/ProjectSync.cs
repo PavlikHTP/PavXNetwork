@@ -48,6 +48,23 @@ static class ProjectSync
         Directory.CreateDirectory(Root);
         try
         {
+            string sandbox=Directory.CreateDirectory(Path.Combine(Root,"defaults")).FullName;
+            string ignore=Path.Combine(sandbox,".pavxignore");
+            File.WriteAllText(ignore,"*.tmp");
+            Check(PavXProjectPaths.CreateLocalFolders(sandbox),"Missing default folders");
+            string scenes=Path.Combine(sandbox,"Assets/NotSync/Scenes");
+            Check(!Directory.EnumerateFileSystemEntries(scenes).Any() &&
+                Directory.Exists(Path.Combine(sandbox,"Assets/NotSync/Materials")),"Default layout");
+            File.WriteAllText(Path.Combine(scenes,"Local.unity"),"private");
+            File.WriteAllText(Path.Combine(sandbox,"Assets/NotSync.meta"),"folder");
+            Check(!PavXProjectPaths.Walk(sandbox,"Assets").Any() && PavXProjectPaths.Ignore.Load(sandbox).Skips("Assets/x.tmp"),"Local files or metadata included");
+            Check(!PavXProjectPaths.CreateLocalFolders(sandbox) && File.ReadAllLines(ignore).Length==2,"Repeated initialization");
+            var rules=new PavXProjectPaths.Ignore("**/Private/\n*.psd\n!Assets/Keep.psd\nAssets/UI/Icon?.png",
+                "Local/\n!**/Private/\n","Assets/Remote/\n!*.psd");
+            Check(rules.Skips("Assets/Private/hidden.mat") && rules.Skips("Assets/UI/Private.meta") &&
+                rules.Skips("Assets/Local/thing.asset.meta") && rules.Skips("Assets/Remote/a.cs") &&
+                rules.Skips("Assets/UI/Icon1.png.meta") && !rules.Skips("Assets/UI/Icon22.png") &&
+                rules.Skips("Assets/Other.psd") && !rules.Skips("Assets/Keep.psd"),"Exclusion precedence");
             var assets=Directory.CreateDirectory(Path.Combine(Source,"Assets")).FullName;
             Directory.CreateDirectory(Path.Combine(Source,"ProjectSettings"));
             File.WriteAllText(Path.Combine(Source,"ProjectSettings/ProjectVersion.txt"),"test");
