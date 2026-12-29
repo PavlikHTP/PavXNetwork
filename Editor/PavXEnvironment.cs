@@ -58,6 +58,7 @@ internal static class PavXEnvironment
         GlobalObjectId.TryParse(id,out var key)?GlobalObjectId.GlobalObjectIdentifierToObjectSlow(key) as T:null;
     static readonly Dictionary<string,string> last=new();
     static double next;
+    internal static void Baseline(string key)=>last[key]=Capture();
     internal static void Reset(){last.Clear();next=0;}
     static void Send(NetPeer peer,string key,string text)=>Core.SendToPeer(peer,
         new PavXContextMessage{Op="environment",Key=key,Text=text});

@@ -18,18 +18,19 @@ For a separate one-time TCP copy, choose **Share Project Copy** on the host and 
 
 ### Editor controls
 
-- **Session** saves profiles automatically and tracks live imports or project transfers.
-- **People** lets you follow a peer. Hosts can share their view, change guest roles or disconnect guests. Right-click a name for actions.
-- **Health** checks the active scene for missing scripts, empty material slots and shader issues. On a connected client it also compares Unity versions, pipelines, packages, layers, sync options and scene structure against the host. This check does not compare every property or file.
-- **Activity** filters logs and copies the visible entries. Right-click an entry to copy one line.
+- **Session** saves profiles automatically and tracks live imports or project transfers. Expand **Activity** to filter logs and copy visible entries. Right-click an entry to copy one line.
+- **People** groups participants and workspaces. Right-click a name to follow a peer or access host controls.
+- **Project** contains history, team rules, personal exclusions and team changes. Expand **Live Assets** for tracked assets, file locks and shared field editing.
+- **Chat** includes messages, object comments and voice settings.
+- **Tools** contains Second Editor, Health, prefab and session actions, recovery and legacy cleanup. Expand **Health** to check missing scripts, material slots and shader issues. Connected clients can also compare Unity versions, pipelines, packages, layers, sync options and scene structure against the host.
 
 The **PavX** toolbar button opens the window. Enable the **PavX Network** overlay in Scene View for quick access to connected peers. Colored outlines and Hierarchy badges show who holds each lock.
 
 ### Test with two editors
 
-Save the scene and leave Play Mode. Choose **PavX → Host + Open Second Editor** or click **Host + Open Second Editor** on the **Session** tab. Confirm the destination to start a local test. For more options, open **PavX → Second Editor** or the **Test** tab in Network Control.
+Save the scene and leave Play Mode. Choose **PavX → Host + Open Second Editor** or click **Host + Open Second Editor** on the **Session** tab. Confirm the destination to start a local test. For more options, open **PavX → Network Control → Tools → Second Editor**.
 
-- **Host + Open Client** starts a local session on `127.0.0.1` with an automatic port and a temporary password. A second full Unity Editor opens the copy and joins after import. The Test and Session tabs use the same sync mode. Changes in either window can affect the host scene.
+- **Host + Open Client** starts a local session on `127.0.0.1` with an automatic port and a temporary password. A second full Unity Editor opens the copy and joins after import. The Second Editor controls and Session tab use the same sync mode. Changes in either window can affect the host scene.
 - **Open Only** opens the second project without starting a session.
 
 The first launch copies saved files from `Assets`, `Packages` and `ProjectSettings` to a sibling folder named `<project> - PavX Client`. Unity builds a separate Library. Linked directories, caches and common secret files are skipped. External local packages, including PavX when installed from disk, can still point to the same source. The client keeps its profiles under its own `Library/PavXProfiles`.
@@ -40,11 +41,21 @@ Close the client before starting another test. Reopening keeps its files and imp
 
 Save your work and exit Prefab Mode. Open the scenes you want to share in Edit Mode. Match package versions, scripts, render pipelines and layers. Select **Start host** and **Join session**. Missing tags used by host objects are added to the client project and persist after disconnect. Use Collaborative Project only with trusted users.
 
-Selection locks objects. **People** shows latency, following and host controls. Use **Activity** to filter warnings or copy the log. Apply prefab changes from **PavX → Prefab** on the host.
+Selection locks objects. **People** shows latency, following and host controls. Use **Session → Activity** to filter warnings or copy the log. Apply prefab changes from **Network Control → Tools → Selected prefab instance** on the host.
 
 ### Workspaces and Prefab Mode
 
-Open **People → Workspaces** to see each participant's active scene or prefab. All loaded host scenes are mirrored on guests. **Set Active** changes your own editing destination. Use **Open Scene Additively** on the host to add another scene without replacing the others. Closing a host scene removes it from the shared list. Guests can use **Request Scene or Prefab** for assets with matching GUIDs. The host reviews each request.
+Open **People → Workspaces** to see who is working in each scene or prefab. **Set Active** changes your own editing destination. **Isolate active scene locally** uses Unity’s Scene Visibility controls to focus on its objects. Exit isolation before switching scenes.
+
+In 0.5.0-alpha.1 (scene protocol 20), **Collaborative Project** starts editors in their own active scene when its saved path is in the synchronized project. Otherwise they start in the host’s active shared scene. The remaining workspaces appear in the list without loading their hierarchies. Project files still synchronize to disk. Double-click an already synchronized scene or choose **Open & switch scene…**. PavX opens the destination, then closes the previous active scene locally. Other explicitly opened additive scenes stay open.
+
+Network Control shows scene transfer progress. During a guest workspace download, **Cancel** stops the transfer at a batch boundary and keeps the previous scene open. The first connection, uploads and Unity's import and open steps cannot be cancelled with this button. Changes received during a switch are queued until the working copy is ready.
+
+The host routes edits between subscribers even after closing the scene locally. The first editor opens a copy of the saved scene. Later arrivals receive a compressed working copy from the host or a current editor, including unsaved edits and object IDs. PavX streams the working scene and ID table to disk over encrypted TCP in 1 MiB blocks with adaptive LZ4 compression. The receiver hashes local blocks and only downloads mismatches at the same offsets. It verifies both SHA-256 hashes before import. There is no fixed snapshot size limit. Allow disk space for the staged download and imported copy. The sender keeps its most recent clean scene image for reuse, copies clean saved scenes in the background and saves unsaved snapshots under Library. The guest imports, opens and binds IDs over separate editor updates. Unity still serializes and opens scenes on the main thread. When switching, use the same build on all editors and keep the host connected. A host shutdown still ends the session.
+
+Use **Save scene to project** before leaving. Saving the temporary working copy alone does not publish the source file. Coordinate saves with other editors and check Project history for conflicts. A workspace switch backs up dirty scenes locally. When the last participant leaves, the next editor starts from the synchronized file. Avoid simultaneous saves. Live Terrain brush coordination still requires the host to have the scene loaded. Scene Only continues to mirror the host’s loaded scenes.
+
+**Scene Only** retains host approval through **Request Scene or Prefab**. The host can use **Open Scene Additively**. Prefab requests still require host approval in both modes.
 
 Open a saved prefab under Assets on the host or choose **Share Prefab**. Guests click **Join Prefab** to open a separate working copy in Unity Prefab Mode. Match scripts and dependencies first. Prefab snapshots stream to a temporary file in Library. The guest verifies the file before import. Keep enough free space for the copy and Unity's imported data. Prefabs support up to 100,000 objects. Save pending host changes before another guest joins.
 
@@ -52,22 +63,22 @@ The host owns the source file. Save in Prefab Mode before leaving. If guests sta
 
 ### Collaborative Project (experimental)
 
-Start from matching copies. Choose **Collaborative Project** in **Session** or **Test**. Live asset editing and installed script field sync turn on together.
+Start from matching copies. Choose **Collaborative Project** in **Session** or **Tools → Second Editor**. Live asset editing and installed script field sync turn on together.
 
 - Before joining, PavX compares saved files in `Assets`, `Packages` and `ProjectSettings` with the host's manifest. Review additions, replacements and removals. **Apply all and join** archives old files, removes guest-only files from the shared paths and installs host versions. Choose **Cancel join** to decline. Keep personal work in `Assets/NotSync` or configure exclusions first. A mismatch after import blocks entry. This covers the shared files, not external package locations, editor versions or caches.
-- During the session editors exchange saved changes in `Assets` over TCP, including moves, deletions and Unity metadata. Viewers only receive files. A scan runs about 1.5 seconds after each exchange. Save assets in Unity to publish them. During live editing, PavX waits for Unity to generate a new asset’s `.meta` file so references keep the same GUID. If a new file does not appear on another machine, refresh the source project and check that its metadata exists. The host saves the original scenes. Live scene edits use the existing UDP transport.
+- During the session editors exchange saved changes in `Assets` over TCP, including moves, deletions and Unity metadata. Viewers only receive files. A scan runs about 1.5 seconds after each exchange. Save assets in Unity to publish them. During live editing, PavX waits for Unity to generate a new asset’s `.meta` file so references keep the same GUID. If a new file does not appear on another machine, refresh the source project and check that its metadata exists. Use **Save scene to project** to publish the shared scene. Live scene edits use the existing UDP transport.
 - During a session, common media and supported assets can be replaced automatically. C# and package changes prompt for approval. Approving package changes requests resolution through Unity Package Manager. Dependencies need valid registries, access and compatible versions. Keep matching plugin versions installed on both editors. Packages are controlled by the host.
 - The editor attempts to resume Collaborative Project after successful assembly reload using the current Unity process's SessionState. Back up your work before accepting code. Compilation errors, an open prefab stage or a host that cannot restart can require manual intervention. This does not restore a session after quitting Unity.
-- **PavX → Project History and Exclusions → History** shows pending conflicts. Compare versions with **Diff**. **Accept incoming** takes the received version, while **Keep local** offers your version back where permissions allow. Save dirty assets and close an open scene or prefab before applying a file. Decisions may take one exchange cycle. Unknown file types and busy assets also go to review. After disconnect, use **Restore** on individual revisions, including their corresponding metadata.
-- **Team changes** shows shared file revisions with participant nicknames. The host replays up to 100 recent events to new arrivals during the session. Refresh to see new entries. Text comparisons require both local versions and support files up to 512 KiB with a limited preview. Binary and unavailable versions show hashes. Names are display labels. There is no branch or automatic text merge.
-- **PavX → Project History and Exclusions** records local revisions in `PavXBackups/Project`. Keep that folder out of Git. Unique content is stored once per project, without automatic pruning. Reserve space for a full copy plus changed versions. **Checkpoint saved files** captures files on disk. Pause editing until it finishes. **Export checkpoint** creates a separate project folder. Review package references and excluded dependencies before opening.
-- Session IDs now live in memory. For older scenes use **PavX → Remove Legacy Identities from Open Scenes** while disconnected. Review the changes before saving. Prefab sources are left untouched.
+- **PavX → Network Control → Project → History** shows pending conflicts. Compare versions with **Diff**. **Accept incoming** takes the received version, while **Keep local** offers your version back where permissions allow. Save dirty assets and close an open scene or prefab before applying a file. Decisions may take one exchange cycle. Unknown file types and busy assets also go to review. After disconnect, use **Restore** on individual revisions, including their corresponding metadata.
+- **Changes** shows shared file revisions with participant nicknames. The host replays up to 100 recent events to new arrivals during the session. Refresh to see new entries. Text comparisons require both local versions and support files up to 512 KiB with a limited preview. Binary and unavailable versions show hashes. Names are display labels. There is no branch or automatic text merge.
+- **PavX → Network Control → Project** records local revisions in `PavXBackups/Project`. Keep that folder out of Git. Unique content is stored once per project, without automatic pruning. Reserve space for a full copy plus changed versions. **Checkpoint saved files** captures files on disk. Pause editing until it finishes. **Export checkpoint** creates a separate project folder. Review package references and excluded dependencies before opening.
+- Session IDs now live in memory. For older scenes use **Network Control → Tools → Advanced → Remove Legacy Identities from Open Scenes** while disconnected. Review the changes before saving. Prefab sources are left untouched.
 
 #### Exclusions
 
 PavX initializes `Assets/NotSync/` with empty local folders for scenes, materials, prefabs, textures, models, animations, audio, scripts, shaders and UI. The default `/Assets/NotSync/` entry in `.pavxignore` excludes the entire tree and its Unity metadata. Local scripts still compile in Unity.
 
-Use **Add folder** or enter one pattern per line. **Team exclusions** saves `.pavxignore` at the project root. Host rules are sent to guests during Collaborative Project sessions. **Personal exclusions** saves `Library/PavX/ignore` locally. Restart the session after changing rules. Local copies and Full Project Sync use the source's exclusions. Keep required files like `ProjectSettings/ProjectVersion.txt` and `Packages/manifest.json` included.
+Use **Add folder** or enter one pattern per line. **Team rules** saves `.pavxignore` at the project root. Host rules are sent to guests during Collaborative Project sessions. **My rules** saves `Library/PavX/ignore` locally. Restart the session after changing rules. Local copies and Full Project Sync use the source's exclusions. Keep required files like `ProjectSettings/ProjectVersion.txt` and `Packages/manifest.json` included.
 
 ```text
 # Paths with a slash are relative to the project root
@@ -83,11 +94,27 @@ Patterns support `*`, `**`, `?`, folders and `!` within one rule file. Excluded 
 
 Files from the former Scene + Assets importer now follow normal project sync rules. Check any old `Assets/PavXShared/` folder before joining. Back it up or exclude it if it contains local-only work. Move dependencies in the Unity Project window to preserve their GUIDs.
 
+### Undo and Redo in a session
+
+Use Unity's normal Undo and Redo commands. For scene edits recorded through Unity property modifications, PavX uses the original targets even after selection changes. If another editor has since changed the same field, PavX preserves the newer value and logs the skipped field in **Session → Activity**. Locked fields are skipped too.
+
+Remote component additions and removals do not create local Undo steps. If someone edits an object or component you created, PavX can retire the creation record to protect their work. Unity clears history by target, so this may also retire other local steps on that target. The next Undo can reach an earlier action. When no field history is available, a remote change may likewise invalidate whole-object records for that target.
+
+This is session-local protection for scene edits. Asset history, terrain painting and third-party tools that mix full snapshots and field edits are outside the field-level guarantee. Keep a backup before using tools that replace entire hierarchies.
+
+### Chat and voice
+
+Open **Network Control → Chat**. Press Enter to send up to 512 characters. Select a synchronized object and enable **Comment on selection** to attach the message. Click the object name to frame it in a loaded scene. The latest note appears by the selected object. All participants, including late arrivals, can see the last 200 messages and object names across workspaces. History ends with the session. Comments use session object IDs and do not add components.
+
+On Windows, enable **Voice** to listen and hold **F8** with Unity in focus to speak. Voice starts off each session. In **Chat → Settings**, click **Talk key** and press a key, middle mouse button or side button. Escape cancels. **Voice activation** uses the microphone while Unity has focus and Voice is enabled. Set the threshold above the background level. Transmission continues for 300 ms after the level drops below it.
+
+Choose a microphone and speakers or keep the system defaults. Refresh the list after connecting hardware. Adjust mic gain and incoming volume from 0 to 200%. **Test microphone** shows a local level meter for up to 30 seconds, including when disconnected. It does not send audio. Leaving the test resumes the selected voice mode. Preferences are saved locally for this editor user. **Mute speakers** silences incoming speech. The host relays audio only to subscribed peers, even if its own playback is off. Voice uses Concentus 1.1.7 (Opus, mono 16 kHz, 20 ms frames, 20 kbps target) and NAudio Core and WinMM 2.2.1. See Editor/ThirdParty for licenses.
+
 ### Joining synchronized scenes
 
 When a Collaborative Project guest joins, PavX reuses each matching saved scene from the project cache. The host sends an object ID table and any unsaved changes as a patch. The guest verifies the base, reconstructs a separate working copy under Assets/PavX-*.unity and checks the hierarchy before binding IDs. Joining leaves the synchronized source file intact.
 
-Scene Only, manual resync, missing or excluded bases, scenes over 128 MiB and inefficient patches use the full object snapshot. A failed integrity or hierarchy check stops the join.
+For shared scenes, PavX switches to a block-based TCP transfer when a cached base is unavailable or the scene or patch exceeds the 32 MiB in-memory patch budget. Scene Only, manual resync and excluded scenes use object messages. A failed integrity or hierarchy check stops the join.
 
 ### File locks and shared fields
 
@@ -101,25 +128,25 @@ RectTransform snapshots include anchors, pivot, size delta and anchored position
 
 ### Live Asset Editing
 
-Collaborative Project tracks supported asset changes reported by Unity and checks tracked files about every 200 ms. The same project TCP exchange carries saved revisions. If a custom editor does not report changes, save the asset manually. **Session → Live assets** lists tracked files. Hosts can also select an asset and click **Share selected assets** to track it explicitly.
+Collaborative Project tracks supported asset changes reported by Unity and checks tracked files about every 200 ms. The same project TCP exchange carries saved revisions. If a custom editor does not report changes, save the asset manually. **Network Control → Project → Live Assets** lists tracked files. Hosts can also select an asset and click **Share selected assets** to track it explicitly.
 
 Supported files include Volume Profiles, materials, ScriptableObjects, Lighting Settings, Physics Materials and Animator Controllers. Install matching scripts, shaders and render pipeline packages first. The host controls lighting assignment per scene.
 
 ### Collaborative Terrain
 
-Install PavX 0.4.0-alpha.1 on both editors. Create the Terrain and configure its layers, tree and grass prototypes on the host. Use one TerrainData per Terrain. Start from matching projects or enable **Collaborative Project** for supported dependencies including .terrainlayer files. Install missing or unsupported dependencies separately, then request a fresh snapshot.
+Use matching builds on both editors. Create the Terrain and configure its layers, tree and grass prototypes on the host. Use one TerrainData per Terrain. Start from matching projects or enable **Collaborative Project** for supported dependencies including .terrainlayer files. Install missing or unsupported dependencies separately, then request a fresh snapshot.
 
 Wait for **Terrain ready** on Session. Both editors can select the same Terrain and paint different areas. An orange border marks a remote edit. The host gives the first accepted stroke exclusive access to each changed cell for 1.5 seconds after its last update. A large brush can cross cell boundaries. Contested cells revert to the host's data. The grid adapts to resolution and is shared by height, holes, texture weights, trees and detail layers. Terrain data travels on a dedicated reliable UDP channel after the guest confirms it has loaded the layout. Small changes use versioned spans and batches. Grass near the brush gets an early check, with a time-budgeted scan for other changes. Tree additions use incremental updates where possible. Removing or reordering trees can require a full rebuild. Height LOD refreshes are grouped. Structural changes and prototype edits belong on the host.
 
-The guest receives a separate, persistent `Assets/PavX Terrain*.asset` on each snapshot. Save host project assets as well as the scene. Scene-only backups do not include TerrainData or provide shared Undo history. Keep project backups before testing. The current implementation supports heightmaps up to 4097, alphamaps up to 2048, 32 paint layers, 64 detail prototypes, 512 tree prototypes and 5,461 trees per cell. Large maps need extra RAM for the last accepted tile data. Check Activity for skipped layouts or missing references.
+The guest receives a separate, persistent `Assets/PavX Terrain*.asset` on each snapshot. Save host project assets as well as the scene. Scene-only backups do not include TerrainData or provide shared Undo history. Keep project backups before testing. The current implementation supports heightmaps up to 4097, alphamaps up to 2048, 32 paint layers, 64 detail prototypes, 512 tree prototypes and 5,461 trees per cell. Large maps need extra RAM for the last accepted tile data. Check **Session → Activity** for skipped layouts or missing references.
 
 ### Inspector sync
 
-**Collaborative Project** enables installed MonoBehaviour field sync and guests confirm before joining. Nested fields, arrays and dictionaries travel together. Unity 6.7 requires `[SerializeField]` on dictionaries, including public ones. Resolve empty or duplicate keys before syncing. A group can contain up to 4,096 properties across 32 levels and 96,000 encoded bytes. Larger groups produce a warning in **Activity**.
+**Collaborative Project** enables installed MonoBehaviour field sync and guests confirm before joining. Nested fields, arrays and dictionaries travel together. Unity 6.7 requires `[SerializeField]` on dictionaries, including public ones. Resolve empty or duplicate keys before syncing. A group can contain up to 4,096 properties across 32 levels and 96,000 encoded bytes. Larger groups produce a warning in **Session → Activity**.
 
 Managed references require matching concrete types. UnityEvent sync only updates scalar arguments of existing listeners with the same target, method and mode.
 
-On a client, **Health → Request fresh host snapshot** backs up the current scene and requests the host's version. Install missing scripts, packages and shaders separately.
+On a client, **Tools → Health → Request fresh host snapshot** backs up the current scene and requests the host's version. Install missing scripts, packages and shaders separately.
 
 ### Full project transfer
 
@@ -145,4 +172,6 @@ The copy includes embedded packages and the package manifest. Registry and Git p
 - **Collaborative Project** streams saved files in authenticated 1 MiB TCP blocks with adaptive LZ4 compression. The Session counters show uncompressed payload bytes. Unity imports run on the main thread and can pause the editor.
 - **Full Project Sync** streams up to 1,000,000 files to disk. The destination must have space for a separate copy plus at least 64 MiB. Budget additional space for Unity imports. A stalled transfer times out after 10 minutes.
 - **Live UDP transport** allows 256 KiB per authenticated frame and 64 MiB or 120,000 packets per peer per second. Selection messages support up to 4,096 objects.
-- **Reconnecting** restores the host’s scene. Use **PavX → Recovery** to recover unsynced edits from `PavXBackups`. Changes do not merge automatically.
+- **Reconnecting** restores the host’s scene. PavX backs up dirty local scenes on connection loss and again before replacing them. If a required backup fails, save your work locally before rejoining. Local changes do not merge automatically.
+- **Crash recovery** checks dirty session scenes after 30 seconds and then every three minutes while ready. A crash can lose changes since the last successful snapshot. Scene copies do not include external assets or Prefab Mode edits.
+- **Network Control → Tools → Recovery → Review scene copies** lists interrupted sessions and disconnect drafts. PavX also offers them on the next editor launch. Disconnect and leave Play Mode and Prefab Mode, then choose **Open copy** to load a separate scene alongside the current one. Save the edits you want under a new project filename. **Dismiss** removes the reminder and leaves the backup in `PavXBackups`, subject to normal autosave rotation.

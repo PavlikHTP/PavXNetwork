@@ -22,7 +22,7 @@ public sealed class PavXContextMessage : INetSerializable
     public void Deserialize(NetDataReader r){Op=r.GetString();Key=r.GetString();Text=r.GetString();Actor=r.GetInt();}
 }
 
-// Scene objects are mirrored on every editor. Prefab content is only sent to editors
+// Project scenes and prefab content are sent to editors
 // that joined its stage. Object IDs are unique across the entire connected workspace.
 [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
 internal static partial class PavXContexts
@@ -46,6 +46,80 @@ internal static partial class PavXContexts
     static double next;
     static readonly Dictionary<int,string> requests=new();
     static Scene retiring;
+    static string wantedScene="";
+    static readonly Dictionary<int,double> lastOpen=new();
+    static bool SharedPath(string path)=>!string.IsNullOrEmpty(path) && path.StartsWith("Assets/") &&
+        path.EndsWith(".unity",StringComparison.OrdinalIgnoreCase) && !PavXTeam.Generated(path) &&
+        !PavXTeam.Ignored(path) && System.IO.File.Exists(path);
+
+    [UnityEditor.Callbacks.OnOpenAsset(0)]
+    static bool OpenProjectScene(EntityId id,int line)
+    {
+        if(!Core.Ready || !PavXTeam.Enabled || PavXRecovery.Receiving ||
+            PrefabStageUtility.GetCurrentPrefabStage()!=null)return false;
+        if(EditorUtility.EntityIdToObject(id) is not SceneAsset asset)return false;
+        var path=AssetDatabase.GetAssetPath(asset);
+        if(!SharedPath(path))return false;
+        OpenWorkspace(path);
+        return true;
+    }
+
+    internal static void OpenWorkspace(string path)
+    {
+        if(!Core.Ready || !SharedPath(path) || wantedScene!="")return;
+        var existing=rooms.Values.FirstOrDefault(r=>r.title==path);
+        wantedScene="";
+        if(existing!=null && existing.loaded){Activate(existing.key);return;}
+        if(Core.IsServer)
+        {
+            if(existing!=null){wantedScene=existing.key;Subscribe(existing,Local);return;}
+            var scene=SM.GetSceneByPath(path);
+            if(!scene.isLoaded)scene=EditorSceneManager.OpenScene(path,OpenSceneMode.Additive);
+            SwitchTo(Find(scene)??PublishScene(scene));
+            return;
+        }
+        if(PavXGuard.GuestsReadOnly && existing==null)
+        {
+            Debug.LogWarning("[PavX] Viewers can switch between scenes already in Workspaces.");
+            return;
+        }
+        var guid=AssetDatabase.AssetPathToGUID(path);
+        if(!Guid.TryParseExact(guid,"N",out _))return;
+        if(!PavXTeam.Enabled){All("request",guid);return;}
+        wantedScene=guid;
+        All("joinScene",guid);
+    }
+
+    static void JoinScene(NetPeer peer,string guid)
+    {
+        if(!Guid.TryParseExact(guid,"N",out _))return;
+        var path=AssetDatabase.GUIDToAssetPath(guid);
+        double now=EditorApplication.timeSinceStartup;
+        if(!PavXTeam.Enabled || !SharedPath(path) ||
+            (PavXGuard.ReadOnly.Contains(peer.Id) && !rooms.Values.Any(x=>x.title==path && (x.loaded || x.members.Count>0))) ||
+            (lastOpen.TryGetValue(peer.Id,out var prior) && now-prior<.5))
+        {
+            Send(peer,"sceneUnavailable",guid);
+            return;
+        }
+        lastOpen[peer.Id]=now;
+        var room=rooms.Values.FirstOrDefault(x=>!x.prefab && x.title==path);
+        if(room==null)
+        {
+            room=new Room{key="s"+Guid.NewGuid().ToString("N"),title=path};
+            rooms.Add(room.key,room);
+            Announce(room);revision++;
+        }
+        Subscribe(room,peer.Id);
+    }
+    static Room PublishScene(Scene scene)
+    {
+        var room=AddScene(scene);
+        if(PavXTeam.Enabled)Announce(room);else All("scene",room.key,room.title);
+        foreach(var root in scene.GetRootGameObjects())PavXHierarchyManager.Mark(root);
+        PavXHierarchyManager.Schedule();
+        return room;
+    }
     internal static bool VisibleToLocal(GameObject go)
     {
         if(!go)return false;
@@ -82,6 +156,7 @@ internal static partial class PavXContexts
     internal static Scene SceneFor(string key)=>key!=null && rooms.TryGetValue(key,out var r)?r.scene:default;
     internal static void Modified(Scene scene)
     {
+        if(cachedScene==scene)DropImage();
         if(Find(scene) is Room r && r.prefab && !r.modified){r.modified=true; revision++;}
     }
     internal static void Place(GameObject go,string context)
@@ -102,12 +177,14 @@ internal static partial class PavXContexts
     }
     internal static bool CanEdit(object msg)=>PavXGuard.Key(msg)==null || ContextOf(msg)!="";
     internal static bool CanReceive(NetPeer peer,string key)=>key=="" ||
-        (rooms.TryGetValue(key,out var r) && r.loaded && (!r.prefab || !Core.IsServer || r.members.Contains(peer.Id)));
+        (rooms.TryGetValue(key,out var r) && (r.loaded || Core.IsServer && Independent(r)) && (!Core.IsServer || (!r.prefab && !PavXTeam.Enabled) || r.members.Contains(peer.Id)));
     internal static bool CanSend(NetPeer peer,object msg)
     {
         var key=ContextOf(msg);
+        if(msg is Msg control && (control.Op=="environment" || control.Op=="lighting"))
+            return Subscribed(peer,control.Key);
         if(string.IsNullOrEmpty(key))return PavXGuard.Key(msg)==null;
-        return rooms.TryGetValue(key,out var r) && (!r.prefab || !Core.IsServer || r.members.Contains(peer.Id));
+        return rooms.TryGetValue(key,out var r) && (!Core.IsServer || (!r.prefab && !PavXTeam.Enabled) || r.members.Contains(peer.Id));
     }
     internal static bool ValidEdit(object msg)
     {
@@ -152,13 +229,19 @@ internal static partial class PavXContexts
     static PavXContexts()
     {
         EditorSceneManager.sceneClosing+=(scene,remove)=>{
+            PavXUndo.ReleaseScene(scene);
+            if(cachedScene==scene)DropImage();
             if(!Core.Ready || PavXRecovery.Receiving)return;
             var r=Find(scene);
             if(r==null || r.prefab)return;
             // Detach before Unity reports destroyed objects on unload.
-            PavXHierarchyManager.Detach(r.key);
+            bool keep=Independent(r) && Core.IsServer && r.members.Count>0;
+            if(keep)foreach(var go in PavXSceneDelta.Objects(scene))
+                remoteObjects[GlobalIdManager.GetId(go,Core.LocalUser.Nick)]=r.key;
+            PavXHierarchyManager.Detach(r.key,keep);
             r.scene=default;
-            if(Core.IsServer)Remove(r);
+            if(Core.IsServer && !keep)Remove(r);
+            else if(!Core.IsServer && Independent(r))All("leaveScene",r.key);
             revision++;
         };
         InitStages();
@@ -168,14 +251,38 @@ internal static partial class PavXContexts
         AddScene(SM.GetActiveScene());
         foreach(var scene in OpenScenes)if(!PavXTeam.Ignored(scene.path) && Find(scene)==null)AddScene(scene);
     }
-    internal static HashSet<Scene> Describe(NetPeer peer,bool initial)
+    internal static HashSet<Scene> Describe(NetPeer peer,bool initial,string preferred,out bool deferred)
+    {
+        try{return DescribeRooms(peer,initial,preferred,out deferred);}
+        finally{ReleaseDirtyImage();}
+    }
+    static HashSet<Scene> DescribeRooms(NetPeer peer,bool initial,string preferred,out bool deferred)
     {
         var opened=new HashSet<Scene>();
         uploads.Remove(peer.Id);
-        bool first=true;
-        foreach(var r in rooms.Values.Where(x=>!x.prefab && x.loaded))
+        var chosen=initial && SharedPath(preferred)?rooms.Values.FirstOrDefault(x=>x.title==preferred && !x.prefab):null;
+        if(initial && chosen==null && !SharedPath(preferred))chosen=Find(SM.GetActiveScene());
+        deferred=initial && chosen?.loaded!=true && SharedPath(preferred) && !PavXGuard.ReadOnly.Contains(peer.Id);
+        if(deferred && chosen==null)
         {
+            chosen=new Room{key="s"+Guid.NewGuid().ToString("N"),title=preferred};
+            rooms.Add(chosen.key,chosen);
+            Announce(chosen);revision++;
+        }
+        bool first=true;
+        foreach(var r in rooms.Values.Where(x=>!x.prefab).OrderByDescending(x=>x==chosen?2:x.scene==SM.GetActiveScene()?1:0))
+        {
+            r.members.Remove(peer.Id);
+            if(PavXTeam.Enabled && (deferred || !first || !r.loaded)){Send(peer,"catalog",r.key,r.title);continue;}
+            if(!r.loaded)continue;
+            r.members.Add(peer.Id);
             if(initial && PavXSceneDelta.Send(peer,r.scene,r.key,first))opened.Add(r.scene);
+            else if(initial && first && r==chosen && SharedPath(r.title) && !PavXSceneDelta.ForceSnapshot)
+            {
+                r.members.Remove(peer.Id);
+                deferred=true;
+                Send(peer,"catalog",r.key,r.title);
+            }
             else Send(peer,first?"primary":"scene",r.key,r.title);
             first=false;
         }
@@ -186,11 +293,18 @@ internal static partial class PavXContexts
         }
         foreach(var p in people)Send(peer,"where",p.Value.key,p.Value.nick,p.Key);
         Send(peer,"where",Current(),Core.LocalUser.Nick);
+        if(deferred)
+        {
+            entering.Add(peer.Id);
+            Send(peer,"initialRoom",chosen.key);
+            Subscribe(chosen,peer.Id);
+        }
         return opened;
     }
     static void Remove(Room r)
     {
         if(!rooms.Remove(r.key))return;
+        transfers.Remove(r.key);ClearRemote(r.key);
         PavXHierarchyManager.Detach(r.key);
         if(Core.IsServer){All("remove",r.key); PavXSession.Publish();}
         else if(r.loaded && !r.prefab)
@@ -210,15 +324,17 @@ internal static partial class PavXContexts
     }
     internal static void Close(int actor)
     {
-        people.Remove(actor);requests.Remove(actor);uploads.Remove(actor);
-        foreach(var r in rooms.Values)r.members.Remove(actor);
+        entering.Remove(actor);lastOpen.Remove(actor);people.Remove(actor);requests.Remove(actor);uploads.Remove(actor);
+        foreach(var r in rooms.Values.ToArray())
+            if(Core.IsServer && Independent(r))Leave(r,actor);else r.members.Remove(actor);
         if(Core.IsServer)All("left","",actor:actor);
         revision++;
     }
     internal static void Reset()
     {
+        DropImage();
         ResetStages();
-        rooms.Clear();requests.Clear();retiring=default;people.Clear();last="";next=0;revision++;
+        entering.Clear();transfers.Clear();remoteObjects.Clear();lastOpen.Clear();wantedScene="";rooms.Clear();requests.Clear();retiring=default;people.Clear();last="";next=0;revision++;
     }
     internal static void CancelStaging(Scene incoming)
     {
@@ -228,10 +344,24 @@ internal static partial class PavXContexts
     internal static void Receive(Msg m,NetPeer peer)
     {
         if(m.Key==null || m.Key.Length>64 || m.Text==null)return;
+        if(m.Op=="listenVoice"){if(Core.IsServer)PavXVoice.Listen(peer.Id,m.Actor==1);return;}
+        if(SceneControl(m,peer))return;
         if(PavXCollab.Receive(m,peer))return;
-        if(m.Op=="environment"){PavXEnvironment.Receive(m,peer);return;}
+        if(m.Op=="environment")
+        {
+            if(Core.IsServer && !Subscribed(peer,m.Key))return;
+            if(Core.IsServer && rooms.TryGetValue(m.Key,out var room) && Independent(room) && !room.loaded)
+            {
+                if(m.Text.Length<=8192 && !PavXGuard.ReadOnly.Contains(peer.Id))
+                    foreach(int actor in room.members)
+                        if(actor!=peer.Id && Peer(actor) is NetPeer target)Core.SendToPeer(target,m);
+                return;
+            }
+            PavXEnvironment.Receive(m,peer);return;
+        }
         if(Core.IsServer)
         {
+            if(m.Op=="joinScene"){JoinScene(peer,m.Key);return;}
             if(m.Op=="active" && CanReceive(peer,m.Key))
             {
                 string nick=Core.Peers[peer.Id].Info.Nick;
@@ -253,6 +383,12 @@ internal static partial class PavXContexts
             return;
         }
         revision++;
+        if(m.Op=="sceneUnavailable")
+        {
+            wantedScene="";
+            PavXLogManager.Log("Scene unavailable. Check project sync and host Prefab Mode, then retry.",NetLogType.Warning);
+            return;
+        }
         if(m.Op=="sceneDelta"){PavXSceneDelta.Append(m);return;}
         if(m.Op=="openPrimary" || m.Op=="openScene")
         {
@@ -301,6 +437,9 @@ internal static partial class PavXContexts
     }
     internal static void Tick()
     {
+        foreach(var pair in transfers.ToArray())
+            if(EditorApplication.timeSinceStartup>pair.Value.expires && rooms.TryGetValue(pair.Key,out var pendingRoom))
+                Failed(pendingRoom,"Timed out");
         if(Core.IsServer)
         {
             foreach(var scene in OpenScenes)
@@ -309,13 +448,11 @@ internal static partial class PavXContexts
                 var r=Find(scene);
                 if(r==null)
                 {
-                    r=AddScene(scene); All("scene",r.key,r.title);
-                    foreach(var root in scene.GetRootGameObjects())PavXHierarchyManager.Mark(root);
-                    PavXHierarchyManager.Schedule();
+                    PublishScene(scene);
                 }
-                else if(r.title!=Title(scene)){r.title=Title(scene);All("rename",r.key,r.title);revision++;}
+                else if(!PavXTeam.Generated(scene.path) && r.title!=Title(scene)){r.title=Title(scene);All("rename",r.key,r.title);revision++;}
             }
-            foreach(var r in rooms.Values.Where(r=>!r.prefab && !r.loaded).ToArray())Remove(r);
+            foreach(var r in rooms.Values.Where(r=>!r.prefab && !r.loaded && r.members.Count==0 && !transfers.ContainsKey(r.key)).ToArray())Remove(r);
         }
         var active=SM.GetActiveScene();
         if(Find(active)!=null)PavXRecovery.SetLive(active);
@@ -338,12 +475,14 @@ internal static partial class PavXContexts
     }
     internal static void Activate(string key)
     {
+        wantedScene="";
         if(!rooms.TryGetValue(key,out var r))return;
         if(r.prefab){JoinStage(r);return;}
         if(PrefabStageUtility.GetCurrentPrefabStage()!=null)StageUtility.GoToMainStage();
         if(PrefabStageUtility.GetCurrentPrefabStage()!=null)return;
         if(!r.loaded)
         {
+            if(Independent(r)){OpenWorkspace(r.title);return;}
             if(!Core.IsServer && EditorUtility.DisplayDialog("Restore shared scenes?","Back up changes and reload all shared scenes from the host.","Reload","Cancel"))
                 All("refresh","");
             return;
@@ -355,8 +494,28 @@ internal static partial class PavXContexts
         if(panel.userData is int version && version==revision)return;
         panel.userData=revision;panel.Clear();
         if(!Core.Ready)return;
-        var heading=new Label("Workspaces"){name="workspaceTitle"};
-        heading.AddToClassList("section");panel.Add(heading);
+        var activeScene=SM.GetActiveScene();
+        if(Find(activeScene) is Room current && !current.prefab && PrefabStageUtility.GetCurrentPrefabStage()==null)
+        {
+            var visibility=SceneVisibilityManager.instance;
+            var focus=new Button(()=>{
+                if(visibility.IsCurrentStageIsolated())visibility.ExitIsolation();
+                else if(activeScene.isLoaded && activeScene.rootCount>0)
+                    visibility.Isolate(activeScene.GetRootGameObjects(),true);
+                revision++;
+            }){text=visibility.IsCurrentStageIsolated()?"Exit isolation":"Isolate active scene locally"};
+            panel.Add(focus);
+            var activeRoom=Find(activeScene);
+            if(Independent(activeRoom) && SharedPath(activeRoom.title) && (Core.IsServer || !PavXGuard.GuestsReadOnly))
+            {
+                panel.Add(new Button(()=>{
+                    if(!activeRoom.loaded || !SharedPath(activeRoom.title) || PavXCollab.Locked(activeRoom.title))return;
+                    if(!EditorUtility.DisplayDialog("Save shared scene?",activeRoom.title+" will be replaced by this workspace.","Save","Cancel"))return;
+                    if(!SaveWorkspace(activeRoom.scene))
+                        Debug.LogWarning("[PavX] Scene save failed.");
+                }){text="Save scene to project"});
+            }
+        }
         foreach(var request in requests.ToArray())
         {
             if(!Core.Peers.TryGetValue(request.Key,out var guest))continue;
@@ -373,19 +532,21 @@ internal static partial class PavXContexts
             string names=string.Join(", ",people.Values.Where(x=>x.key==r.key).Select(x=>x.nick));
             var users=new Label(names==""?"No active editors":names){enableRichText=false};users.AddToClassList("hint");users.AddToClassList("wrap");row.Add(users);
             bool here=Current()==r.key;
-            var button=new Button(()=>Activate(r.key)){text=here?"Active":r.prefab?"Join Prefab":r.loaded?"Set Active":"Restore"};
+            var button=new Button(()=>Activate(r.key)){text=here?"Active":r.prefab?"Join Prefab":r.loaded?"Set Active":Independent(r)?"Join scene":"Restore"};
             button.SetEnabled(!here);row.Add(button);
             StageButtons(r,row);
             panel.Add(row);
         }
-        if(Core.IsServer)panel.Add(new Button(OpenAdditive){text="Open Scene Additively…"});
-        panel.Add(new Button(Choose){text=Core.IsServer?"Share Prefab…":"Request Scene or Prefab…"});
+        if(PavXTeam.Enabled && (Core.IsServer || !PavXGuard.GuestsReadOnly))
+            panel.Add(new Button(OpenAdditive){text="Open & switch scene…"});
+        else if(Core.IsServer)panel.Add(new Button(OpenAdditive){text="Open Scene Additively…"});
+        panel.Add(new Button(Choose){text=Core.IsServer?"Share Prefab…":PavXTeam.Enabled?"Request Prefab…":"Request Scene or Prefab…"});
         var peers=new Label("Connected peers");peers.AddToClassList("section");panel.Add(peers);
     }
     static void Choose()
     {
         var path=EditorUtility.OpenFilePanelWithFilters("Choose a workspace",Application.dataPath,
-            new[]{"Unity assets",Core.IsServer?"prefab":"unity,prefab"});
+            new[]{"Unity assets",Core.IsServer || PavXTeam.Enabled?"prefab":"unity,prefab"});
         if(string.IsNullOrEmpty(path))return;
         path=FileUtil.GetProjectRelativePath(path);
         if(!path.StartsWith("Assets/"))return;
@@ -406,6 +567,7 @@ internal static partial class PavXContexts
         string path=EditorUtility.OpenFilePanel("Share another scene",Application.dataPath,"unity");
         if(string.IsNullOrEmpty(path))return;
         path=FileUtil.GetProjectRelativePath(path);
-        if(path.StartsWith("Assets/") && path.EndsWith(".unity"))Share(path);
+        if(PavXTeam.Enabled)OpenWorkspace(path);
+        else if(SharedPath(path))Share(path);
     }
 }

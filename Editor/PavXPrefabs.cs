@@ -19,12 +19,11 @@ public class PavXPrefab : INetSerializable
 
 public static class PavXPrefabs
 {
-    [MenuItem("PavX/Prefab/Apply all (host)")] static void Apply()=>Request("apply");
-    [MenuItem("PavX/Prefab/Revert all")] static void Revert()=>Request("revert");
-    [MenuItem("PavX/Prefab/Unpack outermost")] static void Unpack()=>Request("unpack");
-    [MenuItem("PavX/Prefab/Unpack completely")] static void Flatten()=>Request("flatten");
-    [MenuItem("PavX/Resync clients (host)")]
-    static void Resync()
+    internal static void Apply()=>Request("apply");
+    internal static void Revert()=>Request("revert");
+    internal static void Unpack()=>Request("unpack");
+    internal static void Flatten()=>Request("flatten");
+    internal static void Resync()
     {
         if(!Core.Ready || !Core.IsServer)return;
         foreach(var peer in Core.Peers.Keys.ToArray())

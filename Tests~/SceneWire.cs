@@ -60,6 +60,6 @@ static class SceneWire
         try {patch.Expand(new byte[1]);throw new Exception("Accepted oversized patch");}
         catch(System.IO.InvalidDataException){}
         Console.WriteLine("PASS terrain leases and tile packets");
-        Console.WriteLine("PASS scene protocol 16: selection, health, nested field transport");
+        Console.WriteLine("PASS scene protocol 20: selection, health, nested field transport");
     }
 }

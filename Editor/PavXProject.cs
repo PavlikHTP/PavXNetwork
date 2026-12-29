@@ -18,6 +18,7 @@ internal static class PavXProject
     static string destination;
     static bool stopping;
     public static bool Active => job!=null;
+    internal static bool Authenticated => Active && !stopping && !job.IsCompleted && transfer?.Authenticated==true;
     public static string Folder { get; private set; }
     public static string Status => stopping ? "Stopping transfer" : transfer?.Status;
     public static string Details => transfer?.Details;

@@ -43,9 +43,9 @@ internal static class PavXCollab
         return path.StartsWith("Assets/") && !PavXTeam.Ignored(path) && !PavXTeam.Generated(path);
     }
     [MenuItem("Assets/PavX/Lock file")]
-    static void Lock()=>Request(true);
+    internal static void Lock()=>Request(true);
     [MenuItem("Assets/PavX/Unlock file")]
-    static void Unlock()=>Request(false);
+    internal static void Unlock()=>Request(false);
     static void Request(bool take)
     {
         foreach(var path in Selection.objects.Select(o=>AssetDatabase.GetAssetPath(o)).Distinct())
@@ -188,7 +188,7 @@ internal static class PavXCollab
         return result;
     }
     [MenuItem("Assets/PavX/Toggle shared field editing (host)")]
-    static void Toggle()=>Toggle(AssetDatabase.GetAssetPath(Selection.activeObject));
+    internal static void Toggle()=>Toggle(AssetDatabase.GetAssetPath(Selection.activeObject));
     internal static void Toggle(string path)
     {
         if(!Active || !Core.IsServer || !Allowed(path) || owners.ContainsKey(path))return;

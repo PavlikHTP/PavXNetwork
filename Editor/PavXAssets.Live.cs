@@ -64,7 +64,6 @@ public static partial class PavXAssets
         shared[id]=new Shared{path=path,written=File.GetLastWriteTimeUtc(path),objects=AssetDatabase.LoadAllAssetsAtPath(path)};
         revision++;
     }
-    [MenuItem("PavX/Live Assets/Share selected assets")]
     static void ShareSelected()
     {
         if(!Core.IsServer || !Core.Ready || !PavXTeam.Enabled)

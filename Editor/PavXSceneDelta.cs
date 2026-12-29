@@ -17,7 +17,8 @@ internal static class PavXSceneDelta
     internal static bool ForceSnapshot;
     internal static int Bound,Bytes;
     internal static double Started;
-    const int Max=128*1024*1024;
+    // Only the optional in-memory delta path needs a memory budget.
+    const int Max=32*1024*1024;
     static readonly Dictionary<NetPeer,Dictionary<string,string>> bases=new();
     static MemoryStream pending;
     static string context;
@@ -65,10 +66,10 @@ internal static class PavXSceneDelta
         }
         Flush();w.Write(0);
     }
-    static GameObject[] Objects(Scene scene)=>scene.GetRootGameObjects()
+    internal static GameObject[] Objects(Scene scene)=>scene.GetRootGameObjects()
         .SelectMany(root=>root.GetComponentsInChildren<Transform>(true))
         .Select(t=>t.gameObject).Where(go=>go.hideFlags==HideFlags.None && !go.name.StartsWith(PavXTags.RemoteCameraPrefix)).ToArray();
-    static byte[] Shape(GameObject[] all)
+    internal static byte[] Shape(GameObject[] all)
     {
         using var buffer=new MemoryStream();
         using var w=new BinaryWriter(buffer,Encoding.UTF8,true);
@@ -88,17 +89,13 @@ internal static class PavXSceneDelta
         w.Write(scene.isDirty);
         if(scene.isDirty)
         {
-            string temp="Assets/PavX-copy-"+Guid.NewGuid().ToString("N")+".unity";
-            try
-            {
-                if(!EditorSceneManager.SaveScene(scene,temp,true) || new FileInfo(temp).Length>Max)return null;
-                var saved=File.ReadAllBytes(PavXTeam.Blob(PavXTeam.Root,hash));
-                var current=File.ReadAllBytes(temp);
-                w.Write(Digest(current));
-                Patch(w,saved,current);
-                if(buffer.Length>Math.Max(65536,current.Length/2))return null;
-            }
-            finally{if(File.Exists(temp))AssetDatabase.DeleteAsset(temp);}
+            using var image=PavXContexts.PackScene(scene,true);
+            if(new FileInfo(image.file).Length>Max)return null;
+            var saved=File.ReadAllBytes(PavXTeam.Blob(PavXTeam.Root,hash));
+            var current=File.ReadAllBytes(image.file);
+            w.Write(Digest(current));
+            Patch(w,saved,current);
+            if(buffer.Length>Math.Max(65536,current.Length/2))return null;
         }
         w.Write(Shape(all));
         w.Write(all.Length);

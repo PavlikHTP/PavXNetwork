@@ -286,16 +286,16 @@ internal static class PavXTeam
     {
         foreach(string key in resolutions.Keys.Where(key=>key.StartsWith(peer.Id+" · ")).ToArray())resolutions.Remove(key);
     }
-    internal static void Start(NetPeer peer,bool host,Action ready)
+    internal static void Start(NetPeer peer,bool host,Action<string> ready)
     {
-        var link=new Link{root=Root,peer=peer,host=host,ignore=rules,pipe=PavXAssetTcp.Get(peer)};
+        var link=new Link{preferred=host?"":SceneManager.GetActiveScene().path,root=Root,peer=peer,host=host,ignore=rules,pipe=PavXAssetTcp.Get(peer)};
         Status="Comparing saved project files…";
         Task.Run(()=>link.Run(ready));
     }
 
     sealed class Link
     {
-        internal string root;
+        internal string root,preferred;
         internal NetPeer peer;
         internal bool host;
         internal Paths.Ignore ignore;
@@ -307,11 +307,12 @@ internal static class PavXTeam
         readonly HashSet<string> blocked=new();
         bool viewer,joined;
         readonly HashSet<string> skippedScenes=new();
-        void Finish(Action ready)
+        void Finish(Action<string> ready)
         {
             var scenes=files.Values.Where(f=>f.path.StartsWith("Assets/") && f.path.EndsWith(".unity") && !skippedScenes.Contains(f.path))
                 .ToDictionary(f=>f.path,f=>f.hash);
-            Main(()=>{PavXSceneDelta.Prepare(peer,scenes);ready();});
+            if(!scenes.ContainsKey(preferred))preferred="";
+            Main(()=>{PavXSceneDelta.Prepare(peer,scenes);ready(preferred);});
         }
         readonly ConcurrentQueue<Action> decisions=new();
         readonly Dictionary<string,string> publishAgainst=new();
@@ -349,7 +350,7 @@ internal static class PavXTeam
         void Text(Op op,string data)=>tcp.Send(op,Encoding.UTF8.GetBytes(data,0,data.Length,tcp.Data,0));
         string Read(Op op)=>Encoding.UTF8.GetString(tcp.Data,0,tcp.Receive(op));
 
-        internal void Run(Action ready)
+        internal void Run(Action<string> ready)
         {
             try
             {
@@ -379,7 +380,7 @@ internal static class PavXTeam
                                 throw new IOException("Host files changed during alignment. Rejoin to check the latest revision.");
                         }
                         Receive();
-                        if(first){tcp.Receive(Op.Receipt,0);Finish(ready);}
+                        if(first){preferred=Read(Op.Receipt);Finish(ready);}
                     }
                     else
                     {
@@ -387,7 +388,7 @@ internal static class PavXTeam
                         if(first || viewer)Remember();
                         Receive(first);
                         Send();
-                        if(first){Finish(ready);tcp.Send(Op.Receipt,0);}
+                        if(first){Finish(ready);Text(Op.Receipt,preferred);}
                     }
                     if(first || pending>0)Main(()=>Status=pending==0?"Collaborative Project active":$"{pending} changes for review in Project History");
                     joined=true;first=false;

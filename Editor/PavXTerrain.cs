@@ -207,14 +207,16 @@ internal static class PavXTerrain
     }
     static void Begin(State s,NetPeer peer)
     {
+        if(!PavXContexts.Subscribed(peer,PavXContexts.Id(s.terrain.gameObject)))return;
         Core.SendToPeer(peer,new Packet{Id=s.id,Epoch=s.epoch,Channel=Packet.Header,Data=Encoding.UTF8.GetBytes(s.layout)});
         s.waiting.Add(peer);
         s.streams[peer]=new Queue<Key>(s.tiles.Keys());
     }
-    static void Discover(NetPeer joining=null)
+    static void Discover(NetPeer joining=null,UnityEngine.SceneManagement.Scene? only=null)
     {
         foreach(var t in UnityEngine.Object.FindObjectsByType<Terrain>(FindObjectsInactive.Include))
         {
+            if(only.HasValue && t.gameObject.scene!=only.Value)continue;
             if(!t.terrainData || !PavXContexts.Contains(t.gameObject) || PavXContexts.InPrefab(t.gameObject) || !GlobalIdManager.IsRegistered(t.gameObject))continue;
             string id=GlobalIdManager.GetId(t.gameObject,Core.LocalUser.Nick);
             if(!states.TryGetValue(id,out var s) || s.terrain!=t || s.tiles.Data!=t.terrainData)
@@ -226,7 +228,7 @@ internal static class PavXTerrain
             else if(joining!=null)Begin(s,joining);
         }
     }
-    internal static void Snapshot(NetPeer peer)=>Discover(peer);
+    internal static void Snapshot(NetPeer peer,UnityEngine.SceneManagement.Scene? only=null)=>Discover(peer,only);
     static Packet Make(State s,Key key,int owner,byte[] raw,byte[] prior=null)
     {
         if(raw.Length>Packet.Max)throw new InvalidDataException("Terrain cell too large");

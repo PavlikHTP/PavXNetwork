@@ -44,8 +44,8 @@ the requirement still applies to the included Software and its changes.
 4. Third parties
 
 Third-party components remain subject to their own licenses. See
-Third Party Notices.md for LiteNetLib. This license grants no trademark
-rights.
+Third Party Notices.md for LiteNetLib, Concentus and NAudio. This license
+grants no trademark rights.
 
 5. Termination and disclaimer
 

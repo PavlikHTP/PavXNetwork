@@ -4,13 +4,24 @@
 .header { padding: 4px 3px 8px; }
 .brand, .title { font-size: 17px; -unity-font-style: bold; }
 .brand { color: rgb(64, 201, 178); margin-right: 3px; }
+#encrypted { display: none; flex-direction: row; align-items: center; padding: 3px 6px; margin-right: 5px; background-color: rgb(21, 86, 54); border-radius: 12px; }
+#encrypted Label { color: rgb(158, 255, 190); font-size: 11px; margin-left: 15px; }
+.lockArc { position: absolute; left: 9px; top: 4px; width: 8px; height: 7px; border-width: 2px; border-color: rgb(158, 255, 190); border-radius: 4px; }
+.lockBody { position: absolute; left: 7px; top: 9px; width: 12px; height: 8px; border-radius: 2px; background-color: rgb(158, 255, 190); }
+#shell.narrow #encrypted Label { display: none; }
+#shell.narrow #encrypted { width: 26px; height: 22px; }
 .badge { padding: 4px 8px; background-color: rgba(130, 140, 150, 0.18); border-radius: 12px; }
 .badge.connected { background-color: rgb(16, 102, 91); color: white; }
 .tabs, .roles { margin: 3px 0 7px; }
 Button { min-height: 23px; border-radius: 4px; }
 .tabs Button, .roles Button { flex-grow: 1; flex-basis: 0; margin: 0 1px; min-height: 27px; padding: 0; }
 .tabs .active, .roles .active { background-color: rgb(39, 93, 110); color: white; border-bottom-width: 2px; border-bottom-color: rgb(74, 213, 192); }
-.page { padding: 2px; }
+.page { padding: 2px; flex-grow: 1; flex-basis: 0; min-height: 0; }
+.category { margin: 2px 0 5px; padding: 3px 4px; background-color: rgba(126, 145, 161, 0.09); border-radius: 5px; }
+.category > .unity-foldout__toggle { min-height: 26px; -unity-font-style: bold; margin-bottom: 0; }
+.category > .unity-foldout__content { margin-left: 3px; padding-bottom: 4px; }
+#logs { height: 230px; }
+#navigation Button { min-width: 0; }
 .card { padding: 8px; background-color: rgba(126, 145, 161, 0.1); border-radius: 6px; margin: 3px 0 6px; }
 .section { -unity-font-style: bold; margin-bottom: 6px; }
 .wrap { white-space: normal; margin-top: 5px; margin-bottom: 6px; }

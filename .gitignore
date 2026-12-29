@@ -22,6 +22,9 @@
 *.mdb
 *.dll
 !/Editor/ThirdParty/LiteNetLib.dll
+!/Editor/ThirdParty/Concentus.dll
+!/Editor/ThirdParty/NAudio.Core.dll
+!/Editor/ThirdParty/NAudio.WinMM.dll
 
 # IDE / machine-local state
 .vs/

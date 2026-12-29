@@ -178,6 +178,7 @@ public static class PavXHierarchyManager
             _hierarchyStateCache[id] = (currentParentId, currentIndex,PavXContexts.Id(go));
             reverse[go.GetEntityId()]=id;
             PavXSession.Remember(go);
+            PavXUndo.Created(go);
             SendSpawn(go);
             created.Add(go);
             continue;
@@ -220,6 +221,12 @@ private static void SendSpawn(GameObject go)
 
     public static void SyncObjectState(GameObject obj)
     {
+        SyncTransform(obj);
+        SyncState(obj);
+    }
+
+    internal static void SyncTransform(GameObject obj)
+    {
         string objId = GlobalIdManager.GetId(obj, PavXNetworkCore.LocalUser.Nick);
         Transform t = obj.transform;
 
@@ -231,6 +238,11 @@ private static void SendSpawn(GameObject go)
             SX = t.localScale.x, SY = t.localScale.y, SZ = t.localScale.z
         });
 
+    }
+
+    internal static void SyncState(GameObject obj)
+    {
+        string objId = GlobalIdManager.GetId(obj, PavXNetworkCore.LocalUser.Nick);
         PavXNetworkCore.SendMessage(new ObjectStateMessage
         {
             Id = objId,

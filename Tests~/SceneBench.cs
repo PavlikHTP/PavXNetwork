@@ -78,7 +78,10 @@ public static class SceneBench
             if(!dialed && Has("port"+run))
             {
                 PavXTeam.Configure(true);
-                int port=int.Parse(File.ReadAllText(dir+"port"+run));
+                string value;
+                try{value=File.ReadAllText(dir+"port"+run);}
+                catch(IOException){return;}
+                int port=int.Parse(value);
                 begin=Now;
                 Core.JoinSavedScene("127.0.0.1",port,"SceneBenchmarkKey","Guest",Color.blue,true);
                 dialed=true;

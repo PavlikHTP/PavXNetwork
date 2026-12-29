@@ -8,6 +8,9 @@
   ],
   "overrideReferences": true,
   "precompiledReferences": [
-    "LiteNetLib.dll"
+    "LiteNetLib.dll",
+    "Concentus.dll",
+    "NAudio.Core.dll",
+    "NAudio.WinMM.dll"
   ]
 }

@@ -109,10 +109,10 @@ public static class PavXSession
     public static void Select(int actor, string[] ids)
     {
         if (!Core.IsServer) return;
-        foreach (var id in owners.Where(x => x.Value == actor || !GlobalIdManager.GetObject(x.Key)).Select(x => x.Key).ToArray())
+        foreach (var id in owners.Where(x => x.Value == actor || (!GlobalIdManager.GetObject(x.Key) && !PavXContexts.RemoteObject(x.Key,x.Value))).Select(x => x.Key).ToArray())
             owners.Remove(id);
         foreach (var id in ids ?? Array.Empty<string>())
-            if (GlobalIdManager.GetObject(id) is GameObject go && go && PavXContexts.CanSelect(actor,go) && !go.TryGetComponent<Terrain>(out _) && !owners.ContainsKey(id)) owners.Add(id,actor);
+            if (!owners.ContainsKey(id) && (PavXContexts.RemoteObject(id,actor) || (GlobalIdManager.GetObject(id) is GameObject go && go && PavXContexts.CanSelect(actor,go) && !go.TryGetComponent<Terrain>(out _)))) owners.Add(id,actor);
         if (actor >= 0)
             PavXSelectionHandler.UpdateRemoteSelection(actor, owners.Where(x => x.Value == actor).Select(x => x.Key).ToArray());
         Publish();
@@ -203,7 +203,10 @@ public static class PavXSession
         }
         var previous = new HashSet<EntityId>(old.Select(e=>e.instance));
         if (next.Any(e=>!previous.Contains(e.instance)))
-            PavXComponentManager.SyncAllComponents(go);
+        {
+            foreach(var c in Components(go))if(!previous.Contains(c.GetEntityId()))PavXUndo.Created(c);
+            PavXComponentManager.SyncAllComponents(go,existing:previous);
+        }
     }
 
     public static void Changed(ref ObjectChangeEventStream stream)

@@ -5,8 +5,7 @@ using UnityEngine;
 
 public static class PavXInspectorAudit
 {
-    [MenuItem("PavX/Audit Selected Inspector")]
-    static void Audit()
+    internal static void Audit()
     {
         var root = Selection.activeGameObject;
         if (!root || !root.scene.IsValid() || !PavXNetworkCore.Ready)

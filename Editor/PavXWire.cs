@@ -26,7 +26,7 @@ public sealed class PavXWire
             sign=PavXCipher.Key(key,server?"host mac":"guest mac");
             verify=PavXCipher.Key(key,server?"guest mac":"host mac");
         }
-        public readonly long[] sent=new long[2], received=new long[2];
+        public readonly long[] sent=new long[3], received=new long[3];
         public bool ready, awaitingApproval;
         public double started, window;
         public int bytes, packets;
@@ -70,6 +70,11 @@ public sealed class PavXWire
         link.challenge=RandomBytes();
         peer.Send(link.challenge,DeliveryMethod.ReliableOrdered);
     }
+    internal string SnapshotSecret(NetPeer peer,string token)
+    {
+        var label=Encoding.ASCII.GetBytes("PavX scene snapshot v1 "+token);
+        return Convert.ToBase64String(Mac(links[peer].key,label,label.Length));
+    }
     internal string AssetSecret(NetPeer peer)
     {
         var label=Encoding.ASCII.GetBytes("PavX asset download v1");
@@ -91,7 +96,8 @@ public sealed class PavXWire
     public void Read(NetPeer peer,NetDataReader reader,double now,byte lane)
     {
         if(!links.TryGetValue(peer,out var link)) return;
-        if(lane>1 || (lane!=0 && !link.ready))throw new FormatException("Invalid channel");
+        if(lane==2 && !link.ready)return;
+        if(lane>2 || (lane!=0 && !link.ready))throw new FormatException("Invalid channel");
         if(now-link.window>=1){link.window=now;link.bytes=link.packets=0;}
         if(reader.AvailableBytes>262144 || (link.bytes+=reader.AvailableBytes)>64*1024*1024 || ++link.packets>120000)
             throw new InvalidOperationException("Traffic limit exceeded");
@@ -124,6 +130,16 @@ public sealed class PavXWire
             return;
         }
         int end=data.Length-32;
+        if(lane==2)
+        {
+            if(end<9 || end>512 || data[0]!=(host?4:5) ||
+                !Valid(Mac(link.verify,data,end),data,end))throw new FormatException("Invalid audio frame");
+            long sequence=BitConverter.ToInt64(data,1);
+            if(sequence<=link.received[2])return;
+            link.received[2]=sequence;
+            PavXVoice.Receive(peer,PavXCipher.Open(link.decrypt,data,9,end-9));
+            return;
+        }
         if(end<9 || data[0]!=((host?0:1)+2*lane) || BitConverter.ToInt64(data,1)!=link.received[lane]+1 ||
             !Valid(Mac(link.verify,data,end),data,end)) throw new FormatException("Invalid authenticated frame");
         link.received[lane]++;
@@ -159,7 +175,7 @@ public sealed class PavXWire
         Buffer.BlockCopy(bytes,0,packet,9,bytes.Length);
         int end=packet.Length-32;
         Buffer.BlockCopy(Mac(link.sign,packet,end),0,packet,end,32);
-        peer.Send(packet,lane,DeliveryMethod.ReliableOrdered);
+        peer.Send(packet,lane,lane==2?DeliveryMethod.Sequenced:DeliveryMethod.ReliableOrdered);
     }
 }
 #endif

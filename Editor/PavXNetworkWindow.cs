@@ -17,10 +17,12 @@ public class PavXNetworkWindow : EditorWindow
     [NonSerialized] string password="";
     string profile, feedback="", error="";
     bool dirty, logsDirty=true;
-    int tab;
+    enum Tab { Session, People, Project, Chat, Tools }
+    Tab tab;
+    bool openSecondEditor;
     double saveAfter, paintAt;
     readonly List<PavXLogData> rows = new();
-    readonly string[] pages = { "session", "people", "health", "activity", "test" };
+    static readonly string[] pages = { "session", "people", "project", "chat", "tools" };
     VisualElement shell;
     ListView logs;
     T Q<T>(string name) where T:VisualElement => shell.Q<T>(name);
@@ -46,15 +48,20 @@ public class PavXNetworkWindow : EditorWindow
     string ProfileKey => Last+Application.dataPath;
     bool Collaborative => config.mode==PavXMode.CollaborativeProject;
 
-    [MenuItem("PavX/Network Control")]
+    [MenuItem("PavX/Network Control",false,0)]
     public static void ShowWindow() => GetWindow<PavXNetworkWindow>("PavX Network");
 
-    [MenuItem("PavX/Second Editor")]
     public static void ShowTest()
     {
         var window=GetWindow<PavXNetworkWindow>("PavX Network");
-        window.tab=4;
-        if(window.shell!=null) window.Refresh();
+        window.ShowSecondEditor();
+    }
+
+    void ShowSecondEditor()
+    {
+        tab=Tab.Tools;
+        openSecondEditor=true;
+        if(shell!=null)Refresh();
     }
 
     const string QuickTestMenu = "PavX/Host + Open Second Editor";
@@ -65,11 +72,11 @@ public class PavXNetworkWindow : EditorWindow
         !EditorApplication.isPlayingOrWillChangePlaymode &&
         !EditorApplication.isCompiling && !EditorApplication.isUpdating;
 
-    [MenuItem(QuickTestMenu)]
+    [MenuItem(QuickTestMenu,false,1)]
     static void QuickTest()
     {
         var window=GetWindow<PavXNetworkWindow>("PavX Network");
-        window.tab=4;
+        window.ShowSecondEditor();
         window.OpenClient(true);
     }
 
@@ -84,6 +91,7 @@ public class PavXNetworkWindow : EditorWindow
     }
     void OnDisable()
     {
+        PavXVoice.EndSetup();
         shell=null;
         PavXLogManager.OnLogAdded-=OnLog;
         if(dirty)Save();
@@ -117,10 +125,12 @@ public class PavXNetworkWindow : EditorWindow
         shell.RegisterCallback<GeometryChangedEvent>(evt=>shell.EnableInClassList("narrow",evt.newRect.width<390));
         for(int i=0;i<pages.Length;i++)
         {
-            int index=i;
-            Button(pages[i],()=>{tab=index;Refresh();});
+            var target=(Tab)i;
+            Button(pages[i],()=>{if(target!=Tab.Chat)PavXVoice.EndSetup();tab=target;Refresh();});
         }
         Q<DropdownField>("profile").RegisterValueChangedCallback(e=>{Load(e.newValue);Populate();});
+        PavXChat.Bind(shell);
+        Button("cancelScene",PavXSnapshotTcp.Cancel);
         Button("save",()=>{Save();Refresh();});
         Button("saveAs",SaveAs);
         Button("reload",()=>{Load(profile);Populate();});
@@ -153,7 +163,38 @@ public class PavXNetworkWindow : EditorWindow
         Bind<int>("interval",x=>config.syncInterval=x);
         Bind<int>("maximum",x=>config.maxPlayers=x);
         Bind<bool>("viewers",x=>config.viewers=x);
-        Button("projectHistory",PavXTeamWindow.Open);
+        PavXTeamWindow projectPanel=null;
+        var projectUI=new IMGUIContainer(()=> (projectPanel??=new PavXTeamWindow()).Draw());
+        projectUI.style.height=340;
+        shell.Q("history").Add(projectUI);
+        shell.Q("projectPage").RegisterCallback<GeometryChangedEvent>(evt=>
+            projectUI.style.height=Mathf.Max(300,evt.newRect.height-88));
+        Q<Foldout>("activity").RegisterValueChangedCallback(e=>{if(e.newValue)RefreshLogs();});
+        void Group(string panel,string title,params (string name,Action run)[] actions)
+        {
+            var card=new Foldout{text=title,value=false};
+            card.AddToClassList("category");
+            foreach(var action in actions)
+            {
+                var button=new Button(action.run){text=action.name};
+                if(action.run==(Action)PavXStrip.Clean)button.name="cleanLegacy";
+                card.Add(button);
+            }
+            shell.Q(panel).Add(card);
+        }
+        Group("fileTools","Selected project file",
+            ("Lock file",PavXCollab.Lock),("Unlock file",PavXCollab.Unlock),
+            ("Toggle shared field editing (host)",PavXCollab.Toggle));
+        Group("toolGroups","Selected prefab instance",
+            ("Apply all (host)",PavXPrefabs.Apply),("Revert all",PavXPrefabs.Revert),
+            ("Unpack outermost",PavXPrefabs.Unpack),("Unpack completely",PavXPrefabs.Flatten));
+        Group("toolGroups","Session",
+            ("Audit Selected Inspector",PavXInspectorAudit.Audit),("Resync clients (host)",PavXPrefabs.Resync));
+        Group("toolGroups","Recovery",
+            ("Review scene copies",PavXCrashRecovery.ShowCopies),("Save copy now",PavXRecovery.SaveNow),("Show backups",PavXRecovery.Show),
+            ("Open backup as new scene",PavXRecovery.Restore));
+        Group("toolGroups","Advanced",("Remove Legacy Identities from Open Scenes",PavXStrip.Clean));
+
         Q<TextField>("password").RegisterValueChangedCallback(evt=>{password=evt.newValue;Refresh();});
         Button("reveal",()=>Mask(!Q<TextField>("password").isPasswordField));
         Button("launch",()=>{if(!Busy && !PavXLocalTest.Copying && Check()==null) Launch();Refresh();});
@@ -173,7 +214,7 @@ public class PavXNetworkWindow : EditorWindow
         Button("downloaded",()=>EditorUtility.RevealInFinder(PavXProject.Folder));
         Button("stop",()=>{
             if(PavXProject.Active) PavXProject.Stop(); else Core.Stop();
-            tab=0;
+            tab=Tab.Session;
             Refresh();
         });
         Button("backup",PavXRecovery.SaveNow);
@@ -305,27 +346,57 @@ public class PavXNetworkWindow : EditorWindow
     {
         bool busy=Busy, transfer=PavXProject.Active;
         Label("status",PavXPresence.Status);
+        Visible("encrypted",!PavXLocalTest.Copying && (Core.Ready || PavXProject.Authenticated));
+        Visible("sceneTransfer",PavXSnapshotTcp.Active);
+        if(PavXSnapshotTcp.Active)
+        {
+            var bar=Q<ProgressBar>("sceneProgress");
+            bar.value=PavXSnapshotTcp.Progress;
+            bar.title=$"{PavXSnapshotTcp.Status} {bar.value:P0}";
+            Visible("cancelScene",PavXSnapshotTcp.CanCancel);
+        }
         Q<Label>("status").EnableInClassList("connected",busy);
         Q<Button>("people").text="People "+Core.Peers.Count;
         for(int i=0;i<pages.Length;i++)
         {
-            Q<Button>(pages[i]).EnableInClassList("active",tab==i);
-            Visible(pages[i]+"Page",tab==i);
+            Q<Button>(pages[i]).EnableInClassList("active",tab==(Tab)i);
+            Visible(pages[i]+"Page",tab==(Tab)i);
         }
         Visible("error",!string.IsNullOrEmpty(error));
         Label("error",error);
         Visible("stop",busy);
         Q<Button>("stop").text=transfer?"Stop transfer":Core.IsServer?"End session":"Disconnect";
-        if(tab==4){TestPage();return;}
-        if(tab==3){RefreshLogs();return;}
-        if(tab==2)
+        PavXChat.Refresh(shell,tab==Tab.Chat);
+        switch(tab)
         {
-            Label("report",PavXHealth.Report);
-            Visible("repair",Core.Ready && !Core.IsServer);
-            Q<Button>("scan").SetEnabled(!busy||Core.Ready);
-            return;
+            case Tab.Chat:
+                return;
+            case Tab.Tools:
+                if(openSecondEditor)
+                {
+                    openSecondEditor=false;
+                    Q<Foldout>("secondEditor").value=true;
+                    Q<ScrollView>("toolsPage").scrollOffset=Vector2.zero;
+                }
+                Q<Button>("cleanLegacy").SetEnabled(PavXStrip.CanClean());
+                TestPage();
+                Label("report",PavXHealth.Report);
+                Visible("repair",Core.Ready && !Core.IsServer);
+                Q<Button>("scan").SetEnabled(!busy||Core.Ready);
+                return;
+            case Tab.Project:
+                bool active=!transfer && Core.Ready && PavXTeam.Enabled;
+                Visible("assetHint",!active);
+                Visible("fileTools",active);
+                if(Q<Foldout>("assets").value)PavXAssets.RenderLive(shell.Q("liveList"),active);
+                return;
+            case Tab.People:
+                Visible("workspaceGroup",Core.Ready);
+                PavXContexts.Render(shell.Q("workspaces"));
+                PavXPresence.Roster(shell.Q("roster"));
+                return;
         }
-        if(tab==1){PavXContexts.Render(shell.Q("workspaces"));PavXPresence.Roster(shell.Q("roster"));return;}
+        if(Q<Foldout>("activity").value)RefreshLogs();
         Label("teamStatus",PavXTeam.Status);
         Visible("setup",!busy);
         Visible("dashboard",busy);
@@ -364,7 +435,6 @@ public class PavXNetworkWindow : EditorWindow
         Visible("backups",!transfer);
         Q<Button>("backup").SetEnabled(Core.Ready);
         Visible("progress",transfer);
-        PavXAssets.RenderLive(shell.Q("liveList"),!transfer && Core.Ready);
         if(transfer)
         {
             Label("details",PavXProject.Status);

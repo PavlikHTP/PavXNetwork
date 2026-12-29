@@ -1,8 +1,8 @@
 {
   "name": "com.pavx.network",
-  "version": "0.4.0-alpha.1",
+  "version": "0.5.0-alpha.1",
   "displayName": "PavX Network",
-  "description": "Live multi-user scene editing for Unity. Host a session, share scene changes and manage object locks.",
+  "description": "Collaborate in Unity Edit Mode with independent scene workspaces, project sync, object locks, chat and scene recovery.",
   "unity": "6000.7",
   "license": "SEE LICENSE IN LICENSE.md",
   "author": {

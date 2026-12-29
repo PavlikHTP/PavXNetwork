@@ -105,7 +105,7 @@ public static class PavXGuard
     public static bool Valid(object msg)
     {
         if(!Guid.TryParseExact(Key(msg),"D",out _))return false;
-        bool Parent(string id)=>string.IsNullOrEmpty(id)||GlobalIdManager.GetObject(id);
+        bool Parent(string id)=>string.IsNullOrEmpty(id)||GlobalIdManager.GetObject(id)||PavXContexts.RemoteObject(id,-1);
         switch(msg)
         {
             case TransformMessage t: return Finite(t.PX,t.PY,t.PZ,t.RX,t.RY,t.RZ,t.RW,t.SX,t.SY,t.SZ);
@@ -118,7 +118,7 @@ public static class PavXGuard
                     (o.AssetPath.StartsWith("child:") && o.AssetPath.Length<256));
             case HierarchyMoveObjectMessage h:
                 var obj=GlobalIdManager.GetObject(h.ObjId);var parent=GlobalIdManager.GetObject(h.ParentId);
-                return obj && Parent(h.ParentId) && (!parent||!parent.transform.IsChildOf(obj.transform)) &&
+                return (obj || PavXContexts.RemoteObject(h.ObjId,-1)) && Parent(h.ParentId) && (!parent||!parent.transform.IsChildOf(obj.transform)) &&
                     h.SiblingIndex>=0&&h.SiblingIndex<1000000;
             case ComponentUpdateMessage u:return u.Slot>=0&&u.Slot<1024&&u.PropertyPath!=null&&u.PropertyPath.Length<=1024&&u.Value!=null;
             case ComponentActionMessage a:return a.Slot>=0&&a.Slot<1024&&

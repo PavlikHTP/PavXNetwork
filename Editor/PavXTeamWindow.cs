@@ -7,7 +7,7 @@ using UnityEditor;
 using UnityEngine;
 using Ignore=PavXProjectPaths.Ignore;
 
-internal sealed class PavXTeamWindow : EditorWindow
+internal sealed class PavXTeamWindow
 {
     string team,local,query="",message="";
     int tab,limit=100;
@@ -20,11 +20,8 @@ internal sealed class PavXTeamWindow : EditorWindow
     string exported;
     string TeamPath=>Path.Combine(PavXTeam.Root,".pavxignore");
     string LocalPath=>Path.Combine(PavXTeam.Root,"Library","PavX","ignore");
-    [MenuItem("PavX/Project History and Exclusions")]
-    internal static void Open()=>GetWindow<PavXTeamWindow>("PavX Project").Show();
-    void OnEnable()
+    internal PavXTeamWindow()
     {
-        minSize=new Vector2(430,300);
         try{team=Ignore.Read(TeamPath);local=Ignore.Read(LocalPath);Refresh();}
         catch(Exception e){message=e.Message;}
     }
@@ -43,11 +40,12 @@ internal sealed class PavXTeamWindow : EditorWindow
         exported=null;
         checkpoint=null;
         Refresh();
-        Repaint();
+
     }
-    void OnGUI()
+    internal void Draw()
     {
-        tab=GUILayout.Toolbar(tab,new[]{"History","Team exclusions","Personal exclusions","Team changes"});
+        Update();
+        tab=GUILayout.Toolbar(tab,new[]{"History","Team rules","My rules","Changes"});
         if(PavXTeam.Status!="")EditorGUILayout.HelpBox(PavXTeam.Status,MessageType.Info);
         if(message!="")EditorGUILayout.HelpBox(message,MessageType.None);
         try

@@ -6,12 +6,10 @@ using UnityEngine.SceneManagement;
 
 public sealed class PavXStrip : IProcessSceneWithReport
 {
-    const string Cleanup="PavX/Remove Legacy Identities from Open Scenes";
-    [MenuItem(Cleanup,true)]
-    static bool CanClean()=>PavXNetworkCore.Manager==null && !EditorApplication.isPlayingOrWillChangePlaymode;
-    [MenuItem(Cleanup)]
-    static void Clean()
+    internal static bool CanClean()=>PavXNetworkCore.Manager==null && !EditorApplication.isPlayingOrWillChangePlaymode;
+    internal static void Clean()
     {
+        if(!CanClean())return;
         int count=0;
         Undo.IncrementCurrentGroup();
         int group=Undo.GetCurrentGroup();

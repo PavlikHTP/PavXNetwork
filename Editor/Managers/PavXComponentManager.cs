@@ -12,6 +12,13 @@ public static class PavXComponentManager
         PavXNetworkCore.IsInternalHierarchyChange || PavXNetworkCore.IsApplyingRemoteChange) 
         return modifications;
 
+    PavXUndo.Record(modifications);
+    SendChanges(modifications);
+    return modifications;
+}
+
+internal static void SendChanges(UndoPropertyModification[] modifications)
+{
     HashSet<GameObject> objectsToSync = new HashSet<GameObject>();
     HashSet<GameObject> statesToSync = new HashSet<GameObject>();
 
@@ -53,21 +60,19 @@ public static class PavXComponentManager
         }
     }
 
-    foreach (var obj in objectsToSync) PavXHierarchyManager.SyncObjectState(obj);
-    foreach (var obj in statesToSync) PavXHierarchyManager.SyncObjectState(obj);
-    
-    return modifications;
+    foreach (var obj in objectsToSync) PavXHierarchyManager.SyncTransform(obj);
+    foreach (var obj in statesToSync) PavXHierarchyManager.SyncState(obj);
 }
 
 private static int SlotOf(Component comp) =>
         System.Array.IndexOf(comp.gameObject.GetComponents(comp.GetType()), comp);
 
-    public static void SyncAllComponents(GameObject go, LiteNetLib.NetPeer targetPeer = null, bool structureOnly = false, bool valuesOnly = false)
+    public static void SyncAllComponents(GameObject go, LiteNetLib.NetPeer targetPeer = null, bool structureOnly = false, bool valuesOnly = false, HashSet<EntityId> existing = null)
 {
     string objId = GlobalIdManager.GetId(go, PavXNetworkCore.LocalUser.Nick);
     foreach (Component comp in go.GetComponents<Component>())
     {
-        if (comp == null || comp is Transform || comp is PavXIdentity) continue;
+        if (comp == null || comp is Transform || comp is PavXIdentity || existing?.Contains(comp.GetEntityId())==true) continue;
         var add = new ComponentActionMessage
             {
                 ObjectId = objId, ComponentType = comp.GetType().AssemblyQualifiedName,

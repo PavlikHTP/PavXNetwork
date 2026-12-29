@@ -29,6 +29,7 @@ internal sealed class PavXProjectTransfer
     internal long ReusedBytes => reused;
     internal long BytesOnWire => wireBytes;
     internal volatile int ListeningPort;
+    internal volatile bool Authenticated;
     internal volatile string Status = "Starting";
     internal float Progress => total==0 ? 0 : (float)processed / total;
     internal string Details => $"{completed:N0} / {count:N0} files   |   {processed/1048576d:N1} / {total/1048576d:N1} MiB";
@@ -57,6 +58,7 @@ internal sealed class PavXProjectTransfer
         using var link=new PavXProjectChannel(socket.GetStream(),host,password);
         channel=link;
         link.Authenticate(host);
+        Authenticated=true;
         socket.ReceiveTimeout=socket.SendTimeout=600000;
         using var sha=SHA256.Create();
         hash=sha;

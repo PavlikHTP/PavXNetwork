@@ -122,6 +122,17 @@ internal static class PavXAssetTcp
         pipes.Add(peer,pipe);
         if(host)routes.Add(pipe.Route,pipe);
     }
+    internal static Pipe Snapshot(NetPeer peer,bool host,string secret)
+    {
+        var pipe=new Pipe(new IPEndPoint(peer.Address,peer.Port),host,secret);
+        if(host)routes.Add(pipe.Route,pipe);
+        return pipe;
+    }
+    internal static void Release(Pipe pipe)
+    {
+        routes.Remove(pipe.Route);
+        pipe.Dispose();
+    }
     internal static Pipe Get(NetPeer peer)=>pipes[peer];
     internal static void Poll(double now)
     {

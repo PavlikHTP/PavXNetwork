@@ -4,7 +4,7 @@
 
 **Build a Unity scene together in real time, directly in Edit Mode.**
 
-Unity 6.7+ &nbsp; · &nbsp; 0.4.0-alpha.1 &nbsp; · &nbsp; Noncommercial use
+Unity 6.7+ &nbsp; · &nbsp; 0.5.0-alpha.1 &nbsp; · &nbsp; Noncommercial use
 
 [Quick start](#quick-start) &nbsp; / &nbsp; [User guide](Documentation~/index.md) &nbsp; / &nbsp; [Changelog](CHANGELOG.md) &nbsp; / &nbsp; [Report a bug](https://github.com/PavlikHTP/PavXNetwork/issues)
 
@@ -22,32 +22,39 @@ Place props while a teammate sculpts the hillside. Open a prefab together, or wo
 | **Project History** | Review incoming changes, compare text revisions and restore earlier files. |
 
 > [!IMPORTANT]
-> Install **0.4.0-alpha.1** on every editor. It uses scene protocol **16** and project protocol **3**. The published `v0.3.0-alpha.2` builds use scene protocol 7 and cannot join these sessions.
+> Update the host and all guests to **0.5.0-alpha.1**. Scene protocol **20** is incompatible with **0.4.0-alpha.1** (protocol 16). Project protocol **3** is unchanged.
+
+## What's new in 0.5
+
+- **Independent scenes.** In Collaborative Project, use **People → Workspaces → Open & switch scene**. You can keep editing after the host closes your scene as long as the host stays connected. Use **Save scene to project** to publish your working copy.
+- **Chat and voice.** Leave a comment on a selected object or send a message in **Chat**. On Windows, enable voice and hold **F8** to talk. Change the key, check your microphone or enable voice activation in **Chat → Settings**.
+- **Undo and recovery.** Undo tracks your own edits to supported scene fields and protects newer changes from teammates. After a crash or reconnect, check **Tools → Recovery → Review scene copies** for local drafts. Recovery uses snapshots and cannot merge edits automatically.
+- **Large scenes.** Working scenes stream over TCP with progress, cancellation and reuse of matching blocks. The previous 128 MiB snapshot cap is gone.
 
 ## Quick start
 
-### Install PavX 0.4.0-alpha.1
+### Install PavX 0.5.0-alpha.1
 
 Extract the package or use a local checkout. In Unity, open **Window → Package Management → Package Manager → + → Install package from disk** and select PavX’s `package.json`.
 
 <details>
-<summary>Install from Git once the release tags are available</summary>
+<summary>Install from Git</summary>
 
 Choose **Install package from git URL** and paste one URL. Unity needs Git on your PATH.
 
 **Default** includes LiteNetLib 2.1.2 for the Editor.
 
 ```text
-https://github.com/PavlikHTP/PavXNetwork.git#v0.4.0-alpha.1
+https://github.com/PavlikHTP/PavXNetwork.git#v0.5.0-alpha.1
 ```
 
 **External** requires an existing LiteNetLib 2.1.2 installation for .NET Standard 2.1.
 
 ```text
-https://github.com/PavlikHTP/PavXNetwork.git#v0.4.0-alpha.1-external
+https://github.com/PavlikHTP/PavXNetwork.git#v0.5.0-alpha.1-external
 ```
 
-Install only one variant. If moving from an Assets installation, commit your project first and remove the old PavXNetwork scripts.
+Both variants bundle Concentus and NAudio. Install only one variant. If moving from an Assets installation, commit your project first and remove the old PavXNetwork scripts.
 
 </details>
 
@@ -73,7 +80,7 @@ Open **PavX → Network Control → Session** on both machines. The host chooses
 
 1. **Host** — Open the scenes to share, choose **Host**, set a unique password of at least 12 characters and click **Start host**.
 2. **Guest** — Choose **Join**, enter the host’s IPv4 address, port (default `9050`) and password, then click **Join session**. Review the settings and any file changes.
-3. **Both** — Open **People → Workspaces** to see where everyone is editing. The host saves the original scenes.
+3. **Both** — Open **People → Workspaces** to see where everyone is editing. In Collaborative Project, use **Save scene to project** to share a saved revision.
 
 ## What happens to my files?
 
@@ -82,7 +89,7 @@ Open **PavX → Network Control → Session** on both machines. The host chooses
 - **Recover changes.** Local history lives in `PavXBackups/Project`. Keep it out of Git. [Review conflicts and restore files](Documentation~/index.md#collaborative-project-experimental)
 - **Send a one-time copy.** Use [Share Project Copy](Documentation~/index.md#full-project-transfer) to transfer a saved project before starting a live session.
 
-PavX encrypts and authenticates scene and file payloads. Connection metadata remains visible. Project files and local history are stored in plaintext.
+PavX encrypts and authenticates scene edits, file transfers, chat and voice in transit. Connection metadata remains visible. Protect project files and local history separately on disk.
 
 ## Explore the guide
 
@@ -97,4 +104,4 @@ If you distribute PavX Network or let others use a modified version over a netwo
 
 Private changes you neither distribute nor share over a network may stay private. Your independent game code, scenes, and assets may also stay private.
 
-See [LICENSE.md](LICENSE.md) for full terms. LiteNetLib uses the [MIT license](Third%20Party%20Notices.md).
+See [LICENSE.md](LICENSE.md) for full terms. See [Third Party Notices](Third%20Party%20Notices.md) for LiteNetLib, Concentus and NAudio.

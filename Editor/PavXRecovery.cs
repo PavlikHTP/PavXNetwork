@@ -25,15 +25,12 @@ public static class PavXRecovery
     public static string Folder => Path.GetFullPath(Path.Combine(Application.dataPath,"../PavXBackups"));
     public static Scene Live => staging ? incoming : live;
 
-    [MenuItem("PavX/Recovery/Show backups")]
     public static void Show()
     {
         Directory.CreateDirectory(Folder);
         EditorUtility.RevealInFinder(Folder);
     }
-    [MenuItem("PavX/Recovery/Save copy now")]
     public static void SaveNow(){foreach(var scene in PavXContexts.Scenes)Backup(scene,"manual");}
-    [MenuItem("PavX/Recovery/Open backup as new scene")]
     public static void Restore()
     {
         if(Core.Manager!=null && Core.Manager.IsRunning){Debug.LogWarning("Stop PavX first.");return;}
@@ -47,17 +44,19 @@ public static class PavXRecovery
     public static bool Backup(Scene scene,string reason)
     {
         if(!scene.IsValid() || !scene.isLoaded || EditorApplication.isPlayingOrWillChangePlaymode) return false;
-        string tmp="Assets/PavX-copy-"+Guid.NewGuid().ToString("N")+".unity";
+        string tmp="PavXBackups/"+Guid.NewGuid().ToString("N")+".unity";
         try
         {
             Directory.CreateDirectory(Folder);
             if(!EditorSceneManager.SaveScene(scene,tmp,true) || !File.Exists(tmp)) throw new IOException("SaveScene failed");
             var file=Path.Combine(Folder,DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fffffff")+"-"+reason+".unity");
-            File.Copy(tmp,file);
+            File.Move(tmp,file);
+            File.Delete(tmp+".meta");
             if(new FileInfo(file).Length==0) throw new IOException("Empty backup");
-            AssetDatabase.DeleteAsset(tmp);
+            PavXCrashRecovery.Record(scene,file,reason);
+            var pending=PavXCrashRecovery.Entries(true).Select(e=>e.backup).ToHashSet();
             foreach(var stale in Directory.GetFiles(Folder,"*-auto.unity").OrderByDescending(x=>x).Skip(20))
-                if(System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(stale),@"^\d{8}-\d{6}-\d{7}-auto\.unity$")) File.Delete(stale);
+                if(!pending.Contains(Path.GetFileName(stale)) && System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(stale),@"^\d{8}-\d{6}-\d{7}-auto\.unity$")) File.Delete(stale);
             PavXLogManager.Log("Saved copy: "+file);
             return true;
         }
@@ -67,7 +66,7 @@ public static class PavXRecovery
     {
         joined=resume;
         address=ip;port=targetPort;live=SceneManager.GetActiveScene();
-        saveAt=EditorApplication.timeSinceStartup+180;
+        saveAt=EditorApplication.timeSinceStartup+30;
     }
     public static bool StartIncoming()
     {
@@ -113,8 +112,10 @@ public static class PavXRecovery
             AssetDatabase.DeleteAsset(scratch);
             scratch=null;
         }
+        if(joined && PavXCrashRecovery.HasDraft)
+            PavXLogManager.Log("Local scene backed up. After disconnecting, open Tools → Recovery → Review scene copies.",NetLogType.Warning);
         staging=false;joined=true;attempts=0;waiting=false;
-        saveAt=EditorApplication.timeSinceStartup+180;
+        saveAt=EditorApplication.timeSinceStartup+30;
         return true;
     }
     static void Cancel()
@@ -133,17 +134,25 @@ public static class PavXRecovery
     public static void Stop()
     {
         Cancel();
+        PavXCrashRecovery.CleanExit();
         waiting=joined=false;attempts=0;address=null;live=default;scratch=null;
     }
     public static void Lost(bool deliberate)
     {
         Cancel();
+        if(joined && attempts==0)
+            foreach(var scene in PavXContexts.Scenes.ToArray())
+                if(scene.isDirty && !Backup(scene,"disconnect"))
+                {
+                    waiting=false;
+                    Debug.LogError("[PavX] Reconnect paused because the local scene could not be backed up. Save it before rejoining.");
+                    return;
+                }
         if(deliberate || !joined || string.IsNullOrEmpty(address) || attempts>=8)
         {
             waiting=false;
             return;
         }
-        if(attempts==0)foreach(var scene in PavXContexts.Scenes)if(scene.isDirty)Backup(scene,"disconnect");
         retryAt=EditorApplication.timeSinceStartup+Math.Min(30,1<<attempts);
         waiting=true;
     }
@@ -159,7 +168,8 @@ public static class PavXRecovery
         }
         if(!Core.Ready || now<saveAt || EditorApplication.isCompiling || EditorApplication.isUpdating)return;
         saveAt=now+180;
-        foreach(var scene in PavXContexts.Scenes)if(scene.isDirty)Backup(scene,"auto");
+        foreach(var scene in PavXContexts.Scenes.ToArray())
+            if(scene.isDirty && !Backup(scene,"auto"))saveAt=now+30;
     }
 }
 #endif

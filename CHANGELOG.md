@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.5.0-alpha.1
+
+### Recovery and Undo
+
+- Offer scene copies after an editor crash and keep unsynced local drafts available after reconnecting. Open copies alongside the current scene from **Tools → Recovery → Review scene copies**.
+- Synchronize local Unity Undo and Redo by recorded scene fields. Protect newer peer edits and keep remote component changes out of local Undo history.
+
+### Workspaces and transfers
+
+- Group Network Control into five tabs in one row. Expand Activity under Session, Live Assets under Project, and Second Editor or Health under Tools.
+- Load scenes on demand in Collaborative Project. Keep editing when the host closes a scene, join another editor’s live copy and publish changes with **Save scene to project**. The host must stay connected.
+- Stream full working scenes and object IDs over encrypted TCP in 1 MiB blocks. Verify both files with SHA-256 before import. Remove the 128 MiB workspace snapshot limit.
+- Reuse the last scene snapshot and saved scene blocks. Show transfer progress in Network Control, allow guests to cancel a workspace download and spread scene setup across editor updates.
+
+### Communication
+
+- Add session chat, object comments and opt-in Windows push-to-talk via Opus on a separate sequenced channel.
+- Configure the talk key, voice activation threshold, audio devices and levels locally. Test the microphone without transmitting.
+
+### Compatibility
+
+- Update the host and all guests together. Scene protocol 20 is incompatible with 0.4.0-alpha.1. Project protocol 3 is unchanged.
+- Both variants include Concentus and NAudio. External requires a separate LiteNetLib 2.1.2 installation.
+- Voice capture and playback require Windows. Recovery covers scene snapshots. External assets and changes since the last snapshot require separate backups.
+
 ## 0.4.0-alpha.1
 
 ### Collaborative Project (experimental)
