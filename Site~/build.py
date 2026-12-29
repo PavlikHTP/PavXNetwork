@@ -7,13 +7,46 @@ src=Path(__file__).resolve().parent
 out=src.parent/'Build~'/'pages'/'PavXNetwork'
 base='https://pavlikhtp.github.io/PavXNetwork/'
 git='https://github.com/PavlikHTP/PavXNetwork'
-version='0.5.0-alpha.1'
+def read(file):
+    return (src.parent/file).read_text(encoding='utf8')
+
+package=json.loads(read('package.json'))
+version=package['version']
+unity=package['unity']
+unity_label=unity.replace('6000.', '6.')
+keys=set(re.findall(r'"PavX-(\d+)"', read('Editor/PavXNetworkCore.cs')))
+if len(keys)!=1:
+    raise ValueError('Check the scene protocol in PavXNetworkCore.cs')
+protocol=keys.pop()
+changelog=read('CHANGELOG.md')
+versions=re.findall(r'^## (\d+\.\d+\.\d+(?:-[\w.-]+)?)\s*$',changelog,re.M)
+if not versions or versions[0]!=version or len(set(versions))!=len(versions):
+    raise ValueError(f'Expected unique CHANGELOG.md releases starting with {version}')
+readme=read('README.md')
+for value in (f'### Install PavX {version}\n',f'Scene protocol **{protocol}**',
+              *(git+'.git#v'+version+ext+'\n' for ext in ('','-external'))):
+    if value not in readme:
+        raise ValueError(f'Update README.md to include {value!r}')
+if f'In {version} (scene protocol {protocol})' not in read('Documentation~/index.md'):
+    raise ValueError('Update version and scene protocol in Documentation~/index.md')
+
 def lines(name):
-    return [s.split('|') for s in (src/(name+'.txt')).read_text(encoding='utf8').splitlines()]
+    rows=[s.split('|') for s in read('Site~/'+name+'.txt').splitlines()]
+    columns={'labels':41,'releases':8}.get(name,7)
+    for num,row in enumerate(rows,1):
+        if len(row)!=columns or not all(x.strip() for x in row):
+            raise ValueError(f'{name}.txt line {num} needs {columns} non-empty fields')
+    return rows
+
 langs=lines('labels')
+if [row[0] for row in langs]!=['en','ru','zh-CN','ja','ko','es','pt-BR']:
+    raise ValueError('Unexpected translation order')
 guide=lines('guide')+lines('extra')
-assert all(len(row)==len(langs) for row in guide)
-assert all(len(row)==41 for row in langs)
+if len(guide)!=18 or not all(unity in text for text in guide[0]):
+    raise ValueError('Check translated guide and minimum Unity version')
+releases=lines('releases')
+if [row[0] for row in releases]!=versions:
+    raise ValueError(f'Add seven localized summaries to Site~/releases.txt in CHANGELOG.md order: {versions}')
 slugs=['','features','install','docs','unity-multiplayer-editor','terrain-collaboration','prefab-collaboration','compare','faq','changelog']
 def path(lang,i):
     return ('' if lang=='en' else lang.lower()+'/')+(slugs[i]+'/' if i else '')
@@ -41,18 +74,20 @@ def page(n,t,i):
     g=[row[n] for row in guide]
     title=labels[i]
     if i==7:title='PavX · TeamForge · Scene Fusion'
-    desc=[t[14],g[23],g[0],g[1],g[4],g[7],g[9],g[14],t[27]+' '+t[28]+' '+t[29],g[17]][i]
-    seo=(t[37] if not i else title)+' | PavX Network · Unity '+('6.7' if not i else t[37])
+    desc=[t[14],g[17],g[0],g[1],g[4],g[7],g[9],g[14],t[27]+' '+t[28]+' '+t[29],releases[0][n+1]][i]
+    seo=(t[37] if not i else title)+' | PavX Network · Unity '+(unity_label if not i else t[37])
     if i==9:seo=title+' | PavX Network '+version
     if i==7:seo=title+' | Unity '+labels[i]
     if i==4:seo=labels[i]+' | Unity Edit Mode · PavX Network'
+    if i!=9:seo+=' · v'+version
     alternate=''.join(f'<link rel="alternate" hreflang="{l[0]}" href="{base+path(l[0],i)}">' for l in langs)+f'<link rel="alternate" hreflang="x-default" href="{base+path("en",i)}">'
     options=''.join(f'<a lang="{l[0]}" href="{root+path(l[0],i) or './'}"'+(' aria-current="page"' if l==t else '')+'>'+l[1]+'</a>' for l in langs)
     schema={'@context':'https://schema.org','@type':'WebPage','url':url,'name':seo,'description':desc,'inLanguage':lang}
-    if not i:schema.update(mainEntity={'@type':'SoftwareApplication','name':'PavX Network','softwareVersion':version,'applicationCategory':'DeveloperApplication','softwareRequirements':'Unity 6000.7+','license':git+'/blob/main/LICENSE.md','downloadUrl':git+'/releases/tag/v'+version,'description':desc})
+    if not i:schema.update(mainEntity={'@type':'SoftwareApplication','name':'PavX Network','softwareVersion':version,'applicationCategory':'DeveloperApplication','softwareRequirements':f'Unity {unity}+','license':git+'/blob/main/LICENSE.md','downloadUrl':git+'/releases/tag/v'+version,'description':desc})
     if i==8:
         schema.update({'@type':'FAQPage','mainEntity':[{'@type':'Question','name':t[h],'acceptedAnswer':{'@type':'Answer','text':g[j]}} for h,j in [(27,4),(28,2),(30,3),(29,13)]]})
-    head=f'''<!doctype html><html lang="{lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{seo}</title><meta name="description" content="{E(desc)}"><link rel="canonical" href="{url}">{alternate}
+    verification='<meta name="google-site-verification" content="zAbWMQUWPoKvZPcOpUICPYDh_GVhvAqUlpndUOl5GT0" />' if not route else ''
+    head=f'''<!doctype html><html lang="{lang}"><head><meta charset="utf-8">{verification}<meta name="viewport" content="width=device-width, initial-scale=1"><title>{seo}</title><meta name="description" content="{E(desc)}"><link rel="canonical" href="{url}">{alternate}
 <meta property="og:title" content="{seo}"><meta property="og:description" content="{E(desc)}"><meta property="og:type" content="website"><meta property="og:url" content="{url}"><meta property="og:image" content="{base}assets/social.png"><meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="{assets}icon.svg"><link rel="stylesheet" href="{assets}site.css"><script defer src="{assets}site.js"></script><script type="application/ld+json">{json.dumps(schema,ensure_ascii=False)}</script></head><body>
 <header><div class="wrap bar"><a class="brand" href="{root+path(lang,0) or './'}">{logo}PavX</a><nav>{''.join(link(k) for k in [1,3,7,9])}</nav>
@@ -62,7 +97,7 @@ def page(n,t,i):
     def cards(ids):
         return '<div class="cards">'+''.join(f'<a href="{root+path(lang,k)}"><small>0{k}   ↗</small><h3>{labels[k]}</h3><p>{E(g[j])}</p></a>' for k,j in ids)+'</div>'
     if not i:
-        body=f'''<main class="wrap"><section class="hero"><div><a class="badge" href="{root+path(lang,9)}"><b></b> v{version} &nbsp; / &nbsp; Unity 6.7+</a>
+        body=f'''<main class="wrap"><section class="hero"><div><a class="badge" href="{root+path(lang,9)}"><b></b> v{version} &nbsp; / &nbsp; Unity {unity_label}+</a>
 <h1>{t[12]}<br><em>{t[13]}</em></h1><p>{desc}</p><div class="actions">{primary}<a class="secondary" href="#demo">▷ &nbsp;{t[16]}</a></div></div>
 <div class="scene">{art}
 <div class="switch"><button id="move" aria-pressed="false">✥ &nbsp;{t[18]}</button><button id="shine" aria-pressed="true">☼ &nbsp;{t[19]}</button></div><small>{t[17]}</small></div></section>
@@ -77,15 +112,15 @@ def page(n,t,i):
         def ref(u,name):
             return f'<a class="ref" href="{u}">{name} ↗</a>'
         content={
-        1:section(t[37],4)+section('Collaborative Project',5)+section('Chat · Opus',11)+section('Undo / Redo',23)+section('Recovery',12)+cards([(5,7),(6,9)]),
+        1:section(t[37],4)+section('Collaborative Project',5)+section('Chat · Opus',11)+section('Undo / Redo',17)+section('Recovery',12)+cards([(5,7),(6,9)]),
         2:section(t[36],0)+repo('')+repo('-external')+section(t[33],1)+section(t[25],13)+ref(git+'/blob/main/LICENSE.md',t[32]),
-        3:section(t[38],1)+section(t[39],2)+section(t[40],3)+section('Assets · Packages · ProjectSettings',6)+section('Chat',11)+section('Undo / Redo',23)+section('Recovery',12)+ref(git+'/blob/v'+version+'/Documentation~/index.md',t[24])+cards([(4,4),(5,7),(6,9)]),
+        3:section(t[38],1)+section(t[39],2)+section(t[40],3)+section('Assets · Packages · ProjectSettings',6)+section('Chat',11)+section('Undo / Redo',17)+section('Recovery',12)+ref(git+'/blob/v'+version+'/Documentation~/index.md',t[24])+cards([(4,4),(5,7),(6,9)]),
         4:section('Scene Only',4)+section('Collaborative Project',5)+section('Git · .pavxignore',6)+section(t[39],2)+section(t[40],3),
         5:section('TerrainData',7)+section('Terrain ready',8)+section('Recovery',12),
         6:section('Share Prefab',9)+section('Save shared prefab',10)+section('Git',6),
         7:f'<p>{g[14]}</p>'+section('PavX Network',5)+f'<p>{g[13]}</p>'+ref(git,t[32])+section('TeamForge',15)+ref('https://eun-si123.github.io/teamforge-unity-collab/','TeamForge')+section('Scene Fusion',16)+ref('https://www.kinematicsoup.com/pricing/','KinematicSoup'),
         8:''.join(section(t[h],j) for h,j in [(27,4),(28,2),(30,3),(29,13)])+section('Recovery',12)+ref(git+'/issues',t[35]),
-        9:''.join(section('v'+v,17+k)+ref(git+'/releases/tag/v'+v,'GitHub') for k,v in enumerate([version,'0.4.0-alpha.1','0.3.0-alpha.2','0.3.0-alpha.1','0.2.0-alpha.1','0.1.0-alpha.1']))+ref(git+'/blob/main/CHANGELOG.md','CHANGELOG.md')
+        9:''.join(f'<h2>v{v}</h2><p>{E(translations[n])}</p>'+ref(git+'/releases/tag/v'+v,'GitHub') for v,*translations in releases)+ref(git+'/blob/main/CHANGELOG.md','CHANGELOG.md')
         }[i]
         if i in (3,9):
             anchor='manual' if i==3 else 'history'
@@ -95,7 +130,7 @@ def page(n,t,i):
                 raw=(src.parent/doc).read_text(encoding='utf8')
                 raw=raw.split('\n',1)[1].replace('> [!WARNING]','>').replace('> [!IMPORTANT]','>')
                 raw=raw.replace('../README.md',base).replace('../Tests~/README.md',git+'/blob/main/Tests~/README.md').replace('../CHANGELOG.md',base+'changelog/')
-                if i==9:raw=raw[raw.index('## 0.4.0-alpha.1'):].replace('](Tests~/README.md',']('+git+'/blob/main/Tests~/README.md')
+                if i==9:raw=raw[raw.index('## '+version):].replace('](Tests~/README.md',']('+git+'/blob/main/Tests~/README.md')
                 md=markdown.Markdown(extensions=['tables','fenced_code','toc'])
                 html=md.convert(raw)
                 content+=f'<section id="{anchor}" class="manual"><h2>{"User guide" if i==3 else "Release archive"}</h2>{md.toc}{html}</section>'
@@ -108,7 +143,7 @@ write('sitemap.xml','<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
 write('robots.txt','User-agent: *\nAllow: /\nSitemap: '+base+'sitemap.xml\n')
 write('llms.txt',f"""# PavX Network
 
-> Unity Editor collaboration in Edit Mode. Version {version}, Unity 6000.7+, scene protocol 20. Noncommercial source-sharing license. Commercial use requires permission.
+> Unity Editor collaboration in Edit Mode. Version {version}, Unity {unity}+, scene protocol {protocol}. Noncommercial source-sharing license. Commercial use requires permission.
 
 Host and guests use matching builds on a trusted LAN or VPN. The host must stay online. Back up files before syncing. Voice is Windows-only.
 

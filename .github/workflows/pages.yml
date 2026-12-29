@@ -7,6 +7,9 @@ on:
       - 'Site~/**'
       - 'Documentation~/index.md'
       - 'CHANGELOG.md'
+      - 'package.json'
+      - 'README.md'
+      - 'Editor/PavXNetworkCore.cs'
       - '.github/workflows/pages.yml'
 permissions:
   contents: read
