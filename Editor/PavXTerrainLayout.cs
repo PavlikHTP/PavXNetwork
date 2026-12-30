@@ -68,8 +68,10 @@ internal sealed class PavXTerrainLayout
         if(d.alphamapResolution!=alpha)d.alphamapResolution=alpha;
         d.SetDetailScatterMode((DetailScatterMode)scatter);
         if(d.detailResolution!=detail || d.detailResolutionPerPatch!=patch)d.SetDetailResolution(detail,patch);
-        d.size=size; d.terrainLayers=paint; d.treePrototypes=forest; d.detailPrototypes=details;
+        d.size=size; d.treePrototypes=forest; d.detailPrototypes=details;
         AssetDatabase.CreateAsset(d,AssetDatabase.GenerateUniqueAssetPath("Assets/PavX Terrain.asset"));
+        // Unity persists generated alphamaps only when the terrain already has an asset path.
+        d.terrainLayers=paint;
         terrain.terrainData=d;
         if(terrain.TryGetComponent<TerrainCollider>(out var collider))collider.terrainData=d;
         return d;

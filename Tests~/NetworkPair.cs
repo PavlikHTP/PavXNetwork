@@ -14,7 +14,9 @@ public static class NetworkPair
 {
     static bool host;
     static string dir;
-    static double start,until,first;
+    static double start,until,first,previewStart,nextSample,offsetSum,maxOffset;
+    static int samples;
+    static long origin;
     static int step,total,dropped,blackout,changes;
     static UdpClient proxy;
     static IPEndPoint server,client;
@@ -34,7 +36,12 @@ public static class NetworkPair
         host=Application.dataPath.EndsWith("Host/Assets");
         start=Now;
         var scene=EditorSceneManager.NewScene(NewSceneSetup.EmptyScene,NewSceneMode.Single);
-        if(host)new GameObject("Marker");
+        if(host)
+        {
+            new GameObject("Marker");
+            var ps=new GameObject("Preview FX").AddComponent<ParticleSystem>();
+            var main=ps.main;main.playOnAwake=false;
+        }
         EditorSceneManager.SaveScene(scene,"Assets/Network.unity");
         PavXTeam.Configure(false);
         if(host)
@@ -85,6 +92,13 @@ public static class NetworkPair
                 }
                 if(step==1 && Has("received"))
                 {
+                    if(!Has("clock"))
+                    {
+                        if(!PavXLivePreview.Start(GameObject.Find("Preview FX"),PavXLivePreview.Kind.Particles,duration:60))
+                            throw new Exception(PavXLivePreview.Feedback);
+                        Flag("clock",DateTime.UtcNow.Ticks.ToString());
+                    }
+                    if(!Has("preview"))return;
                     if(dropped==0)throw new Exception("No loss");
                     queue.Clear();until=Now+6;step++;
                     Core.Manager.DisconnectTimeout=2500;
@@ -106,6 +120,29 @@ public static class NetworkPair
             }
             if(step==1 && Core.Ready){Flag("ready");step++;}
             if(step==2 && GameObject.Find("Marker")?.transform.position.x==2000){Flag("received");step++;}
+            if(step==3 && Has("clock") && !Has("preview") && PavXLivePreview.Active(-1))
+            {
+                if(previewStart==0)
+                {
+                    previewStart=Now;
+                    nextSample=Now+.5;
+                    origin=long.Parse(File.ReadAllText(dir+"clock"));
+                }
+                if(Now>=nextSample)
+                {
+                    nextSample=Now+.1;
+                    double expected=(DateTime.UtcNow.Ticks-origin)/(double)TimeSpan.TicksPerSecond;
+                    double actual=PavXLivePreview.Position(-1);
+                    double error=1000*Math.Abs(expected-actual);
+                    offsetSum+=error;maxOffset=Math.Max(maxOffset,error);
+                    if(++samples==30)
+                    {
+                        Debug.Log($"NETWORK preview samples={samples} mean={offsetSum/samples:F1} ms max={maxOffset:F1} ms");
+                        if(offsetSum/samples>100 || maxOffset>350)throw new Exception("Excessive preview drift");
+                        Flag("preview");
+                    }
+                }
+            }
             if(step==3 && Has("cut"))
             {
                 new GameObject("LocalDraft");
@@ -114,6 +151,7 @@ public static class NetworkPair
             }
             if(step==4 && !Core.Ready)
             {
+                if(PavXLivePreview.Active(-1))throw new Exception("Preview leaked after outage");
                 if(!GameObject.Find("LocalDraft"))throw new Exception("Local scene lost");
                 new GameObject("OfflineChange");
                 EditorSceneManager.MarkSceneDirty(SceneManager.GetActiveScene());

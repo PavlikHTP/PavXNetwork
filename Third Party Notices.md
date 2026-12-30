@@ -1,3 +1,7 @@
+# PavX Network 0.6.0-alpha.1
+
+Both variants include Concentus, NAudio.Core and NAudio.WinMM. Only Default includes LiteNetLib. External requires a compatible LiteNetLib 2.1.2 assembly supplied by the project. Unity modules are resolved by Unity Package Manager.
+
 # LiteNetLib 2.1.2
 
 https://github.com/RevenantX/LiteNetLib/tree/baf4601f87462c987593e72819a38f7dec463bb3

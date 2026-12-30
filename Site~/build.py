@@ -42,7 +42,7 @@ langs=lines('labels')
 if [row[0] for row in langs]!=['en','ru','zh-CN','ja','ko','es','pt-BR']:
     raise ValueError('Unexpected translation order')
 guide=lines('guide')+lines('extra')
-if len(guide)!=18 or not all(unity in text for text in guide[0]):
+if len(guide)!=21 or not all(unity in text for text in guide[0]):
     raise ValueError('Check translated guide and minimum Unity version')
 releases=lines('releases')
 if [row[0] for row in releases]!=versions:
@@ -85,7 +85,7 @@ def page(n,t,i):
     schema={'@context':'https://schema.org','@type':'WebPage','url':url,'name':seo,'description':desc,'inLanguage':lang}
     if not i:schema.update(mainEntity={'@type':'SoftwareApplication','name':'PavX Network','softwareVersion':version,'applicationCategory':'DeveloperApplication','softwareRequirements':f'Unity {unity}+','license':git+'/blob/main/LICENSE.md','downloadUrl':git+'/releases/tag/v'+version,'description':desc})
     if i==8:
-        schema.update({'@type':'FAQPage','mainEntity':[{'@type':'Question','name':t[h],'acceptedAnswer':{'@type':'Answer','text':g[j]}} for h,j in [(27,4),(28,2),(30,3),(29,13)]]})
+        schema.update({'@type':'FAQPage','mainEntity':[{'@type':'Question','name':t[h],'acceptedAnswer':{'@type':'Answer','text':g[j]}} for h,j in [(27,4),(28,2),(30,19),(29,13)]]})
     verification='<meta name="google-site-verification" content="zAbWMQUWPoKvZPcOpUICPYDh_GVhvAqUlpndUOl5GT0" />' if not route else ''
     head=f'''<!doctype html><html lang="{lang}"><head><meta charset="utf-8">{verification}<meta name="viewport" content="width=device-width, initial-scale=1"><title>{seo}</title><meta name="description" content="{E(desc)}"><link rel="canonical" href="{url}">{alternate}
 <meta property="og:title" content="{seo}"><meta property="og:description" content="{E(desc)}"><meta property="og:type" content="website"><meta property="og:url" content="{url}"><meta property="og:image" content="{base}assets/social.png"><meta name="twitter:card" content="summary_large_image">
@@ -102,7 +102,7 @@ def page(n,t,i):
 <div class="scene">{art}
 <div class="switch"><button id="move" aria-pressed="false">✥ &nbsp;{t[18]}</button><button id="shine" aria-pressed="true">☼ &nbsp;{t[19]}</button></div><small>{t[17]}</small></div></section>
 <section class="block"><small>PavX / 01</small><h2>{t[3]}</h2>{cards([(4,4),(5,7),(6,9)])}</section>
-<section id="demo" class="block"><small>PavX / 02</small><h2>{t[20]}</h2><video controls playsinline preload="none" poster="{assets}demo.jpg" src="{assets}demo.mp4"></video><p>{E(g[1])}</p>{primary}</section></main>'''
+<section id="demo" class="block"><small>PavX / 02</small><h2 id="demo-title">{t[20]}</h2><video aria-labelledby="demo-title" aria-describedby="demo-caption" width="2560" height="1760" controls playsinline preload="none" poster="{assets}demo.jpg" src="{assets}demo.mp4"></video><p id="demo-caption">{E(g[18])}</p>{primary}</section></main>'''
     else:
         def section(h,j):
             return f'<h2>{E(h)}</h2><p>{E(g[j])}</p>'
@@ -112,14 +112,14 @@ def page(n,t,i):
         def ref(u,name):
             return f'<a class="ref" href="{u}">{name} ↗</a>'
         content={
-        1:section(t[37],4)+section('Collaborative Project',5)+section('Chat · Opus',11)+section('Undo / Redo',17)+section('Recovery',12)+cards([(5,7),(6,9)]),
+        1:section(t[37],4)+section('Live Preview',20)+section('Host migration',19)+section('Collaborative Project',5)+section('Chat · Opus',11)+section('Undo / Redo',17)+section('Recovery',12)+cards([(5,7),(6,9)]),
         2:section(t[36],0)+repo('')+repo('-external')+section(t[33],1)+section(t[25],13)+ref(git+'/blob/main/LICENSE.md',t[32]),
-        3:section(t[38],1)+section(t[39],2)+section(t[40],3)+section('Assets · Packages · ProjectSettings',6)+section('Chat',11)+section('Undo / Redo',17)+section('Recovery',12)+ref(git+'/blob/v'+version+'/Documentation~/index.md',t[24])+cards([(4,4),(5,7),(6,9)]),
+        3:section(t[38],1)+section(t[39],2)+section(t[40],3)+section('Host migration',19)+section('Live Preview',20)+section('Assets · Packages · ProjectSettings',6)+section('Chat',11)+section('Undo / Redo',17)+section('Recovery',12)+ref(git+'/blob/v'+version+'/Documentation~/index.md',t[24])+cards([(4,4),(5,7),(6,9)]),
         4:section('Scene Only',4)+section('Collaborative Project',5)+section('Git · .pavxignore',6)+section(t[39],2)+section(t[40],3),
         5:section('TerrainData',7)+section('Terrain ready',8)+section('Recovery',12),
         6:section('Share Prefab',9)+section('Save shared prefab',10)+section('Git',6),
         7:f'<p>{g[14]}</p>'+section('PavX Network',5)+f'<p>{g[13]}</p>'+ref(git,t[32])+section('TeamForge',15)+ref('https://eun-si123.github.io/teamforge-unity-collab/','TeamForge')+section('Scene Fusion',16)+ref('https://www.kinematicsoup.com/pricing/','KinematicSoup'),
-        8:''.join(section(t[h],j) for h,j in [(27,4),(28,2),(30,3),(29,13)])+section('Recovery',12)+ref(git+'/issues',t[35]),
+        8:''.join(section(t[h],j) for h,j in [(27,4),(28,2),(30,19),(29,13)])+section('Recovery',12)+ref(git+'/issues',t[35]),
         9:''.join(f'<h2>v{v}</h2><p>{E(translations[n])}</p>'+ref(git+'/releases/tag/v'+v,'GitHub') for v,*translations in releases)+ref(git+'/blob/main/CHANGELOG.md','CHANGELOG.md')
         }[i]
         if i in (3,9):
@@ -145,7 +145,7 @@ write('llms.txt',f"""# PavX Network
 
 > Unity Editor collaboration in Edit Mode. Version {version}, Unity {unity}+, scene protocol {protocol}. Noncommercial source-sharing license. Commercial use requires permission.
 
-Host and guests use matching builds on a trusted LAN or VPN. The host must stay online. Back up files before syncing. Voice is Windows-only.
+Host and guests use matching builds on a trusted LAN or VPN. Host migration requires all guests to opt in and a reachable backup. Automatic recovery needs a majority of the original group. Two editors can transfer manually. Live Preview shares supported animation, Timeline, particle, audio and VFX playback. Back up files before syncing. Voice is Windows-only.
 
 ## Guides
 """+''.join(f'- [{langs[0][i+2]}]({base+path("en",i)})\n' for i in range(10))+f'- [Source]({git})\n- [License]({git}/blob/main/LICENSE.md)\n- [Full manual]({git}/blob/main/Documentation~/index.md)\n\n## Languages\n'+''.join(f'- [{l[1]}]({base+path(l[0],0)})\n' for l in langs))

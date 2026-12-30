@@ -10,6 +10,8 @@ using LiteNetLib.Utils;
 public sealed class PavXWire
 {
     readonly bool host;
+    internal string ResumeTicket;
+    internal Action<NetPeer,string> Accepted;
     readonly byte[] secret;
     readonly Dictionary<NetPeer,Link> links = new Dictionary<NetPeer,Link>();
     readonly Action<NetPeer> joined;
@@ -148,7 +150,9 @@ public sealed class PavXWire
         {
             if(host)
             {
-                if(!link.awaitingApproval || body.Length!=0)throw new FormatException("Expected session acceptance");
+                if(!link.awaitingApproval || (body.Length!=0 && (body.Length!=32 || Accepted==null)))
+                    throw new FormatException("Expected session acceptance");
+                Accepted?.Invoke(peer,body.Length==32?Encoding.ASCII.GetString(body):null);
                 link.awaitingApproval=false;
             }
             else
@@ -156,7 +160,7 @@ public sealed class PavXWire
                 if(body.Length!=4)throw new FormatException("Expected host settings");
                 if(!approve(body)){peer.Disconnect();return;}
                 link.ready=true;
-                Send(peer,Array.Empty<byte>());
+                Send(peer,ResumeTicket==null?Array.Empty<byte>():Encoding.ASCII.GetBytes(ResumeTicket));
             }
             link.ready=true;
             joined(peer);

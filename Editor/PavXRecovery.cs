@@ -92,6 +92,7 @@ public static class PavXRecovery
     internal static void UseScene(Scene scene)
     {
         if(!staging || !SceneManager.SetActiveScene(scene))throw new IOException("Cannot activate local scene");
+        previous=previous.Where(s=>s!=scene).ToArray();
         var empty=incoming;
         incoming=scene;
         EditorSceneManager.CloseScene(empty,true);
@@ -127,7 +128,7 @@ public static class PavXRecovery
         if(original.IsValid() && original.isLoaded)
         {
             SceneManager.SetActiveScene(original);
-            if(incoming.IsValid() && incoming.isLoaded && (!incoming.isDirty || Backup(incoming,"partial")))
+            if(incoming!=original && incoming.IsValid() && incoming.isLoaded && (!incoming.isDirty || Backup(incoming,"partial")))
                 EditorSceneManager.CloseScene(incoming,true);
         }
     }

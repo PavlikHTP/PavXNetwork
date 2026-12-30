@@ -19,7 +19,7 @@ static class SecondEditor
         var server=new NetManager(serverEvents) { IPv6Enabled=false, ReuseAddress=false, UpdateTime=1 };
         var client=new NetManager(clientEvents) { IPv6Enabled=false, ReuseAddress=false, UpdateTime=1 };
         bool connected=false;
-        serverEvents.ConnectionRequestEvent += r=>r.AcceptIfKey("PavX-20");
+        serverEvents.ConnectionRequestEvent += r=>r.AcceptIfKey("PavX-21");
         clientEvents.PeerConnectedEvent += peer=>connected=true;
         try
         {
@@ -28,7 +28,7 @@ static class SecondEditor
                 Check(manager.Start(IPAddress.Loopback,IPAddress.IPv6Loopback,0),"Bind failed");
                 Check(manager.LocalPort>0,"No ephemeral port");
             }
-            client.Connect("127.0.0.1",server.LocalPort,"PavX-20");
+            client.Connect("127.0.0.1",server.LocalPort,"PavX-21");
             var timeout=DateTime.UtcNow.AddSeconds(5);
             while(!connected && DateTime.UtcNow<timeout)
             {

@@ -79,6 +79,7 @@
     <ui:ScrollView name="peoplePage" class="page">
       <ui:Foldout name="participants" class="category" text="Participants" value="true">
         <ui:VisualElement name="roster"/>
+        <ui:VisualElement name="previewSettings"/>
       </ui:Foldout>
       <ui:Foldout name="workspaceGroup" class="category" text="Workspaces" value="true">
         <ui:VisualElement name="workspaces"/>

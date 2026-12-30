@@ -15,7 +15,7 @@ internal static class PavXCollab
     static readonly Dictionary<string,int> owners=new(StringComparer.OrdinalIgnoreCase);
     static readonly Dictionary<string,string> labels=new(StringComparer.OrdinalIgnoreCase);
     static readonly ConcurrentDictionary<string,byte> paused=new(StringComparer.OrdinalIgnoreCase);
-    static readonly Dictionary<string,Dictionary<string,string>> fields=new();
+    static readonly Dictionary<string,FieldSession> fields=new(StringComparer.OrdinalIgnoreCase);
     static readonly Queue<string> recent=new();
     static readonly Dictionary<string,string> published=new();
     internal static void Observe(string path,string before,string after)
@@ -40,7 +40,7 @@ internal static class PavXCollab
     {
         try{PavXProjectPaths.ValidateName(path);}
         catch(Exception){return false;}
-        return path.StartsWith("Assets/") && !PavXTeam.Ignored(path) && !PavXTeam.Generated(path);
+        return PavXAssets.Safe(path) && !PavXTeam.Generated(path);
     }
     [MenuItem("Assets/PavX/Lock file")]
     internal static void Lock()=>Request(true);
@@ -59,12 +59,11 @@ internal static class PavXCollab
     }
     static void Change(string path,int actor,bool take)
     {
-        if(!Allowed(path) || (take && !File.Exists(path)))return;
-        if(take && !owners.ContainsKey(path) && !fields.ContainsKey(path))
+        if(!Allowed(path) || Editing(path) || (take && !File.Exists(path)))return;
+        if(take && !owners.ContainsKey(path))
         {
             owners[path]=actor;
             labels[path]=Nick(actor);
-
         }
         else if(!take && (actor==-1 || !Locked(path,actor)))
         {
@@ -87,7 +86,7 @@ internal static class PavXCollab
     {
         if(!PavXTeam.Enabled)return;
         foreach(string path in owners.Keys)DescribeLock(peer,path);
-        foreach(string path in fields.Keys)Send(peer,"editFields",path);
+        foreach(string path in fields.Keys)DescribeFields(peer,path);
         foreach(string row in recent)Send(peer,"history",row);
     }
     internal static void Draw()
@@ -117,6 +116,11 @@ internal static class PavXCollab
         int actor=peer.Id;
         if(Core.IsServer)
         {
+            if(m.Op=="stopFields")
+            {
+                if(!PavXGuard.ReadOnly.Contains(actor))Fallback(m.Text,"An editor cannot share this layout.");
+                return true;
+            }
             if(m.Op!="take" && m.Op!="release" && m.Op!="patch")return false;
             if(PavXGuard.ReadOnly.Contains(actor))return true;
             if(m.Op=="patch")ApplyPatch(m.Text,actor);
@@ -125,9 +129,10 @@ internal static class PavXCollab
         }
         switch(m.Op)
         {
+            case "liveAsset":PavXAssets.Follow(m.Text);return true;
             case "locked":
                 var parts=m.Text.Split('\t');
-                if(parts.Length==2 && Allowed(parts[0]))
+                if(parts.Length==2 && Allowed(parts[0]) && !Editing(parts[0]))
                 {
                     owners[parts[0]]=m.Actor;labels[parts[0]]=parts[1];
                     if(m.Actor!=-1)paused[parts[0]]=1;
@@ -135,8 +140,12 @@ internal static class PavXCollab
                 }
                 return true;
             case "unlocked":
-                owners.Remove(m.Text);labels.Remove(m.Text);paused.TryRemove(m.Text,out _);return true;
-            case "editFields":StartFields(m.Text);return true;
+                owners.Remove(m.Text);labels.Remove(m.Text);
+                if(!Editing(m.Text))paused.TryRemove(m.Text,out _);
+                return true;
+            case "editFields":
+                if(!StartFields(m.Text,m.Key) && !PavXGuard.GuestsReadOnly)Send(peer,"stopFields",m.Text);
+                return true;
             case "endFields":EndFields(m.Text);return true;
             case "patch":ApplyPatch(m.Text,-1);return true;
             case "history":
@@ -149,125 +158,159 @@ internal static class PavXCollab
 
     [Serializable] sealed class Patch
     {
-        public string path,key,before,value;
+        public string path,key,before,value,layout;
     }
-    // Only existing scalar leaves are edited here. Structural changes require a file revision.
-    static bool Leaf(SerializedProperty p)=>p!=null && PavXGuard.Field(p) && !PavXFieldTree.Group(p) &&
-        p.propertyType!=SerializedPropertyType.ArraySize && p.propertyType!=SerializedPropertyType.ObjectReference &&
-        !p.propertyPath.StartsWith("m_Name") && !p.propertyPath.EndsWith(".first");
-    static Dictionary<string,string> Values(UnityEngine.Object asset)
+    sealed class FieldSession
     {
-        var result=new Dictionary<string,string>();
-        if(asset is Material mat && mat.shader)
+        internal PavXAssetFields handler;
+        internal PavXAssetFields.Snapshot baseline;
+        internal UnityEngine.Object asset;
+        internal int dirty;
+        internal DateTime written;
+        internal bool stopping;
+
+        internal void Remember(string path)
         {
-            for(int i=0;i<mat.shader.GetPropertyCount();i++)
-            {
-                string key=mat.shader.GetPropertyName(i);
-                switch(mat.shader.GetPropertyType(i))
-                {
-                    case UnityEngine.Rendering.ShaderPropertyType.Float:
-                    case UnityEngine.Rendering.ShaderPropertyType.Range:result["f"+key]=mat.GetFloat(key).ToString("R",System.Globalization.CultureInfo.InvariantCulture);break;
-                    case UnityEngine.Rendering.ShaderPropertyType.Color:result["c"+key]=JsonUtility.ToJson(mat.GetColor(key));break;
-                    case UnityEngine.Rendering.ShaderPropertyType.Vector:result["v"+key]=JsonUtility.ToJson(mat.GetVector(key));break;
-                }
-            }
-            return result;
+            dirty=EditorUtility.GetDirtyCount(asset);
+            written=File.GetLastWriteTimeUtc(path);
         }
-        using var data=new SerializedObject(asset);
-        var p=data.GetIterator();
-        bool enter=true;
-        while(p.Next(enter))
+        internal PavXAssetFields.Snapshot Current(string path)
         {
-            enter=p.propertyType==SerializedPropertyType.Generic && p.depth<32;
-            if(enter)continue;
-            if(!Leaf(p))continue;
-            string value=PavXComponentManager.GetValueAsString(p);
-            if(value!=null && value.Length<2000)result[p.propertyPath]=value;
-            if(result.Count>4096)throw new IOException("Too many asset fields");
+            if(!asset || AssetDatabase.GetAssetPath(asset)!=path || !File.Exists(path) || PavXTeam.Ignored(path))
+                throw new IOException("Asset moved, removed or excluded.");
+            if(!EditorUtility.IsDirty(asset) && dirty==EditorUtility.GetDirtyCount(asset) &&
+                written==File.GetLastWriteTimeUtc(path))return baseline;
+            var current=handler.Capture(asset);
+            if(current.Layout!=baseline.Layout)throw new IOException("Asset structure changed.");
+            return current;
         }
-        return result;
     }
+
     [MenuItem("Assets/PavX/Toggle shared field editing (host)")]
     internal static void Toggle()=>Toggle(AssetDatabase.GetAssetPath(Selection.activeObject));
     internal static void Toggle(string path)
     {
         if(!Active || !Core.IsServer || !Allowed(path) || owners.ContainsKey(path))return;
-        bool enable=!fields.ContainsKey(path);
-        if(enable && !StartFields(path)){Debug.LogWarning("[PavX] Select a saved material or ScriptableObject.");return;}
-        if(!enable)EndFields(path);
-        foreach(var p in Peers())Send(p,enable?"editFields":"endFields",path);
+        if(Editing(path)){EndFields(path);return;}
+        if(!StartFields(path,""))
+        {
+            Debug.LogWarning("[PavX] Select a saved material, Physics Material, Lighting Settings or ScriptableObject with editable fields.");
+            return;
+        }
+        foreach(var p in Peers())DescribeFields(p,path);
     }
+    static void DescribeFields(NetPeer peer,string path)=>Core.SendToPeer(peer,
+        new Msg{Op="editFields",Text=path,Key=fields[path].baseline.Layout});
     internal static bool Editing(string path)=>fields.ContainsKey(path);
-    static bool StartFields(string path)
+    static bool StartFields(string path,string layout)
     {
-        if(!Allowed(path) || !(path.EndsWith(".mat") || path.EndsWith(".asset")))return false;
-        var asset=AssetDatabase.LoadMainAssetAtPath(path);
-        if(!(asset is Material || asset is ScriptableObject) || EditorUtility.IsDirty(asset))return false;
-        fields[path]=Values(asset);
-        paused[path]=1;
-        return true;
+        if(!Allowed(path) || owners.ContainsKey(path))return false;
+        if(fields.TryGetValue(path,out var existing))return existing.baseline.Layout==layout;
+        try
+        {
+            var handler=PavXAssetSync.Resolve(path)?.Fields;
+            if(handler==null)return false;
+            var asset=AssetDatabase.LoadMainAssetAtPath(path);
+            if(!asset || EditorUtility.IsDirty(asset))return false;
+            var baseline=handler.Capture(asset);
+            if(baseline.Values.Count==0 || (layout!="" && layout!=baseline.Layout))return false;
+            var session=new FieldSession{asset=asset,handler=handler,baseline=baseline};
+            session.Remember(path);
+            fields[path]=session;
+            paused[path]=1;
+            return true;
+        }
+        catch(Exception e){Debug.LogWarning("[PavX] Cannot share "+path+". "+e.Message);return false;}
     }
-    static void EndFields(string path){fields.Remove(path);paused.TryRemove(path,out _);}
+    static void EndFields(string path)
+    {
+        if(!fields.TryGetValue(path,out var session))return;
+        try
+        {
+            if(Editor && session.asset && EditorUtility.IsDirty(session.asset) && File.Exists(path) &&
+                AssetDatabase.GetAssetPath(session.asset)==path && Allowed(path))
+                AssetDatabase.SaveAssetIfDirty(session.asset);
+        }
+        catch(Exception e){Debug.LogWarning("[PavX] Save "+path+" manually. "+e.Message);}
+        fields.Remove(path);
+        if(!Locked(path))paused.TryRemove(path,out _);
+        if(Core.IsServer)foreach(var p in Peers())Send(p,"endFields",path);
+    }
+    static void Fallback(string path,string reason)
+    {
+        if(!fields.TryGetValue(path,out var session) || session.stopping)return;
+        Debug.LogWarning("[PavX] Returning to file sync for "+path+". "+reason);
+        if(Core.IsServer){EndFields(path);return;}
+        session.stopping=true;
+        foreach(var peer in Peers())Send(peer,"stopFields",path);
+    }
     internal static void Tick(double now)
     {
-        if(!Editor || fields.Count==0 || now<next)return;
+        if(!Editor || fields.Count==0 || now<next || EditorApplication.isUpdating || EditorApplication.isCompiling)return;
         next=now+.10;
         foreach(var pair in fields.ToArray())
         {
-            var asset=AssetDatabase.LoadMainAssetAtPath(pair.Key);
-            if(!asset)continue;
-            var current=Values(asset);
-            foreach(var entry in current)
+            var session=pair.Value;
+            if(session.stopping)continue;
+            try
             {
-                if(!pair.Value.TryGetValue(entry.Key,out var old) || old==entry.Value)continue;
-                var patch=new Patch{path=pair.Key,key=entry.Key,before=old,value=entry.Value};
-                foreach(var p in Peers())Send(p,"patch",JsonUtility.ToJson(patch));
-                pair.Value[entry.Key]=entry.Value;
+                var current=session.Current(pair.Key);
+                if(current==session.baseline)continue;
+                foreach(var entry in current.Values)
+                {
+                    if(!session.baseline.Values.TryGetValue(entry.Key,out var old) || old==entry.Value)continue;
+                    var patch=new Patch{path=pair.Key,key=entry.Key,before=old,value=entry.Value,layout=current.Layout};
+                    string text=JsonUtility.ToJson(patch);
+                    if(text.Length>16000)throw new IOException("Encoded patch too large.");
+                    foreach(var p in Peers())Send(p,"patch",text);
+                }
+                session.baseline=current;
+                AssetDatabase.SaveAssetIfDirty(session.asset);
+                session.Remember(pair.Key);
             }
-            if(EditorUtility.IsDirty(asset))AssetDatabase.SaveAssetIfDirty(asset);
+            catch(Exception e){Fallback(pair.Key,e.Message);}
         }
     }
     static void ApplyPatch(string text,int actor)
     {
         if(text.Length>16000)return;
-        var m=JsonUtility.FromJson<Patch>(text);
-        if(m==null || m.path==null || m.key==null || m.value==null || !fields.TryGetValue(m.path,out var state) ||
-            !state.ContainsKey(m.key) || Locked(m.path,actor))return;
-        var asset=AssetDatabase.LoadMainAssetAtPath(m.path);
-        if(!asset)return;
-        using var data=new SerializedObject(asset);
-        var prop=asset is Material?null:data.FindProperty(m.key);
-        if(asset is not Material && !Leaf(prop))return;
-        if(!Values(asset).TryGetValue(m.key,out var old))return;
-        if(Core.IsServer && old!=m.before)
+        Patch m;
+        try{m=JsonUtility.FromJson<Patch>(text);}
+        catch(ArgumentException){return;}
+        if(m?.path==null || m.key==null || m.value==null || m.value.Length>=2000 ||
+            !fields.TryGetValue(m.path,out var session) || session.stopping || Locked(m.path,actor) ||
+            (!string.IsNullOrEmpty(m.layout) && m.layout!=session.baseline.Layout) ||
+            !session.baseline.Values.ContainsKey(m.key))return;
+        try
         {
-            m.value=old;
-            if(Core.Manager.GetPeerById(actor) is NetPeer source)Send(source,"patch",JsonUtility.ToJson(m));
-            PavXLogManager.Log("Field conflict, retained host value for "+m.path+" "+m.key,NetLogType.Warning);
-            return;
-        }
-        if(asset is Material mat)
-        {
-            string key=m.key.Substring(1);
-            switch(m.key[0])
+            var current=session.Current(m.path);
+            if(!current.Values.TryGetValue(m.key,out var old))return;
+            if(Core.IsServer && old!=m.before)
             {
-                case 'f':
-                    if(!float.TryParse(m.value,System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out float f) || !PavXGuard.Finite(f))return;
-                    mat.SetFloat(key,f);break;
-                case 'c':mat.SetColor(key,JsonUtility.FromJson<Color>(m.value));break;
-                case 'v':mat.SetVector(key,JsonUtility.FromJson<Vector4>(m.value));break;
-                default:return;
+                m.value=old;
+                if(Core.Manager.GetPeerById(actor) is NetPeer source)Send(source,"patch",JsonUtility.ToJson(m));
+                PavXLogManager.Log("Field conflict, retained host value for "+m.path+" "+m.key,NetLogType.Warning);
+                return;
             }
-            EditorUtility.SetDirty(mat);
+            var actual=session.handler.Apply(session.asset,m.key,m.value);
+            if(actual==null)return;
+            session.baseline.Values[m.key]=actual;
+            if(!Editor)AssetDatabase.SaveAssetIfDirty(session.asset);
+            // Editors flush all received patches together at the next field tick.
+            // Keep checking for unsent local edits even if Unity resets the dirty count on save.
+            session.written=DateTime.MinValue;
+            if(Core.IsServer)
+            {
+                bool normalized=m.value!=actual;
+                m.value=actual;
+                string canonical=JsonUtility.ToJson(m);
+                foreach(var p in Peers())if(p.Id!=actor || normalized)Send(p,"patch",canonical);
+            }
         }
-        else
-        {
-            PavXPropertyMapper.Apply(prop,m.value);
-            data.ApplyModifiedPropertiesWithoutUndo();
-        }
-        state[m.key]=Values(asset)[m.key];
-        AssetDatabase.SaveAssetIfDirty(asset);
-        if(Core.IsServer)foreach(var p in Peers())if(p.Id!=actor)Send(p,"patch",text);
+        catch(FormatException){return;}
+        catch(OverflowException){return;}
+        catch(ArgumentException){return;}
+        catch(Exception e){Fallback(m.path,e.Message);}
     }
 }
 internal sealed class PavXLockedSave : AssetModificationProcessor

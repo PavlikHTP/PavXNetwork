@@ -19,12 +19,28 @@ For a separate one-time TCP copy, choose **Share Project Copy** on the host and 
 ### Editor controls
 
 - **Session** saves profiles automatically and tracks live imports or project transfers. Expand **Activity** to filter logs and copy visible entries. Right-click an entry to copy one line.
-- **People** groups participants and workspaces. Right-click a name to follow a peer or access host controls.
+- **People** lists other participants. The dot shows latency on each guest’s connection to the host (green below 80 ms, amber below 160 ms, red otherwise). On a guest, the host row shows your own link. Join and leave notices appear in Scene View and Session → Activity.
+- **Frame** moves your camera to a participant’s selected object without selecting it. Load the same workspace first. **Follow** tracks a directly connected peer’s camera.
+- **Shared gizmos** show the active object of another participant in Scene View. Move shows arrows, Rotate shows rings and Scale shows cubes. Transform combines all three. Rect displays the sender’s resize frame and corner handles. Edit Collider displays green handles for the first 3D Box Collider on the active object. The outline and name badge identify the participant. The pivot and outer ring use Unity’s center color. The selection color highlights axes inferred from transform changes during a drag. These handles are visual only.
+- **People → Participants → Hide shared gizmos** hides other participants’ tools only. This preference stays local to this project copy and survives editor restarts.
+- **Hide** on a participant card hides that person locally and stops following them. **Show** restores them. The global toggle remembers these individual choices until disconnect or migration. Voice and chat stay active.
+- **Hide participants in Scene View** hides avatars, names, pointers and shared gizmos locally. Locks and their outlines remain visible. On Windows, use each voice slider to adjust playback from 0% to 200% of the master volume. Settings reset when leaving the session.
+- **People → Participants** contains **Share my Unity previews** and a **Receive previews** checkbox for each preview type.
 - **Project** contains history, team rules, personal exclusions and team changes. Expand **Live Assets** for tracked assets, file locks and shared field editing.
 - **Chat** includes messages, object comments and voice settings.
 - **Tools** contains Second Editor, Health, prefab and session actions, recovery and legacy cleanup. Expand **Health** to check missing scripts, material slots and shader issues. Connected clients can also compare Unity versions, pipelines, packages, layers, sync options and scene structure against the host.
 
 The **PavX** toolbar button opens the window. Enable the **PavX Network** overlay in Scene View for quick access to connected peers. Colored outlines and Hierarchy badges show who holds each lock.
+
+### Host migration
+
+1. Open **People → Participants**. Each guest, including viewers, enables **Allow host migration** for the session. Only enable this in a trusted group. The chosen editor will accept connections and, in Collaborative Project, serve its local project copy.
+2. The host chooses **Set as backup host** on an editor's card. Wait for **Backup ready**. The backup reserves a new UDP port and, for Collaborative Project, the matching TCP port. Other guests test the UDP link. The backup must be reachable over LAN or VPN. Check firewall rules for both protocols.
+3. For a planned handoff, finish file transfers, close Prefab Mode and pause edits. Choose **Transfer host now**. PavX backs up dirty scenes, promotes the backup and reconnects the original host as an editor. The replacement port appears in Activity. **End session** still ends the session.
+4. After an unexpected host loss the backup needs a majority of the original group, including itself. Three survivors are required in a group of four. Two-person sessions support manual transfer only. Without a majority, guests try the old host again. If the backup was lost, check local copies before starting a new session.
+5. Choose a new backup after membership or role changes. After migration, enable migration again on the guests. If anyone had viewer access, new guests start as viewers. Returning editors use a one-time ticket.
+
+The backup continues from its synchronized state. Unsynced files, changes still in transit and workspaces only open on the failed machine may be unavailable. Keep work saved in version control. Check **Tools → Recovery → Review scene copies** for local drafts. Undo history, selections, live locks and playback reset when switching hosts. The backup cannot take over while loading a scene, compiling or working in Prefab Mode.
 
 ### Test with two editors
 
@@ -47,7 +63,7 @@ Selection locks objects. **People** shows latency, following and host controls. 
 
 Open **People → Workspaces** to see who is working in each scene or prefab. **Set Active** changes your own editing destination. **Isolate active scene locally** uses Unity’s Scene Visibility controls to focus on its objects. Exit isolation before switching scenes.
 
-In 0.5.0-alpha.1 (scene protocol 20), **Collaborative Project** starts editors in their own active scene when its saved path is in the synchronized project. Otherwise they start in the host’s active shared scene. The remaining workspaces appear in the list without loading their hierarchies. Project files still synchronize to disk. Double-click an already synchronized scene or choose **Open & switch scene…**. PavX opens the destination, then closes the previous active scene locally. Other explicitly opened additive scenes stay open.
+In 0.6.0-alpha.1 (scene protocol 21), **Collaborative Project** starts editors in their own active scene when its saved path is in the synchronized project. Otherwise they start in the host’s active shared scene. The remaining workspaces appear in the list without loading their hierarchies. Project files still synchronize to disk. Double-click an already synchronized scene or choose **Open & switch scene…**. PavX opens the destination, then closes the previous active scene locally. Other explicitly opened additive scenes stay open.
 
 Network Control shows scene transfer progress. During a guest workspace download, **Cancel** stops the transfer at a batch boundary and keeps the previous scene open. The first connection, uploads and Unity's import and open steps cannot be cancelled with this button. Changes received during a switch are queued until the working copy is ready.
 
@@ -120,17 +136,45 @@ For shared scenes, PavX switches to a block-based TCP transfer when a cached bas
 
 Select a file under Assets and choose **Assets → PavX → Lock file**. **Unlock file** releases it. The host can release another user's lock. Locks coordinate PavX transfers and normal Unity saves. External tools can still edit local files. Avoid renaming or deleting locked files.
 
-The host can choose **Assets → PavX → Toggle shared field editing (host)** for a saved material or ScriptableObject. Start with matching versions. Supported material floats, ranges, colors and vectors and existing serializable ScriptableObject value fields travel independently. The host keeps the current value on competing writes to the same field. End this mode before changing references, subassets, array sizes or shader structure. These require whole-file synchronization.
+Start with matching, saved copies. The host can select a material, Physics Material, Lighting Settings or a compatible ScriptableObject and choose **Assets → PavX → Toggle shared field editing (host)**. Use the same command to finish. A file lock and shared fields are mutually exclusive.
+
+PavX checks edited assets about every 100 ms. Participants can change different fields independently. If two people write the same field from the same starting value, the host keeps the first accepted value. Material parameters include floats, ranges, integers, colors and vectors. Other supported assets use visible, editable serialized values, including curves, gradients, existing array elements and fields inside matching managed references.
+
+End shared editing before reordering elements, changing references, switching shaders or editing subassets. PavX returns to file sync when it detects a layout change such as a resized array. Same-length reorders can look like value changes. Files with oversized fields, unsupported structures or no editable values should use file locks instead. Resolve diverging saved copies in **Project**.
 
 ### UI and environment
 
 RectTransform snapshots include anchors, pivot, size delta and anchored position. Use Collaborative Project with matching UI packages for script components. Unity layout drivers may recompute driven dimensions locally. The active shared scene sends fog, ambient settings, skybox, sun, reflection settings, flare and halo values. Referenced assets must be installed. Light baking remains a separate operation.
 
+### Live Preview
+
+Use Unity's usual Edit Mode controls on an unlocked object in a connected workspace. PavX shares one preview per editor automatically. Other participants can play previews on different objects at the same time. Both editors need matching assets, GUIDs and bindings. Wait for project imports to finish first.
+
+Under **Network Control → People → Participants**, clear **Share my Unity previews** to keep playback local. In **Receive previews**, clear a type to remove its incoming previews immediately. Turn it back on to rejoin on the next update. These settings persist for this local project copy. Muting a type on the host does not stop forwarding it to other guests.
+
+| Type | How to preview |
+| --- | --- |
+| Animation Clip | Select the animated object, open Unity's Animation window and play or scrub a linked clip. Recording is excluded. The clip Inspector can also use its scene Animator or the last selected compatible rig. |
+| Animator | Select the scene Animator, then preview a transition or Blend Tree in the Inspector. PavX samples the preview's current and next motions, up to four contributing clips on the preview layer. Selecting a state alone does not start playback. |
+| Timeline | Open Timeline on a scene Playable Director and enable preview. Standard Animation, Activation, Audio, Group and Marker tracks are accepted. Custom clips, scripted tracks and control tracks are excluded. |
+| Particle System | Use the particle playback and scrubbing controls on a selected or locked system. Collision, triggers and sub-emitters are disabled on preview copies. |
+| Audio Source | Play a clip from its Inspector. Select its scene Audio Source first if several emitters use that clip. PavX also follows a selected playing source. Unlinked clips stay local. Playback uses the source volume and mute setting in 2D. |
+| Visual Effect Graph | Select an active Visual Effect or attach it to the graph window. Use Unity's effect controls to restart, pause, step or change speed. Both editors need compatible graphics hardware and render pipelines. |
+
+The author keeps using Unity's original preview. Receivers use temporary preview scenes that PavX removes on stop, disconnect or timeout. PavX sends timing and playback changes and compensates for estimated network delay. Paused seeks keep the requested position. Local simulation can vary across hardware. Gameplay scripts, custom callbacks and arbitrary component animation are outside the preview. Some controls use internal Unity Editor APIs tested on Unity 6000.7.1f1.
+
 ### Live Asset Editing
 
-Collaborative Project tracks supported asset changes reported by Unity and checks tracked files about every 200 ms. The same project TCP exchange carries saved revisions. If a custom editor does not report changes, save the asset manually. **Network Control → Project → Live Assets** lists tracked files. Hosts can also select an asset and click **Share selected assets** to track it explicitly.
+Collaborative Project tracks supported asset changes reported by Unity and checks tracked files about every 200 ms. The same project TCP exchange carries saved revisions. If a custom editor does not report changes, save the asset manually. **Network Control → Project → Live Assets** lists tracked files. Hosts can also select an asset and click **Share selected assets** to track it explicitly on the host and connected editors, including late joiners.
 
-Supported files include Volume Profiles, materials, ScriptableObjects, Lighting Settings, Physics Materials and Animator Controllers. Install matching scripts, shaders and render pipeline packages first. The host controls lighting assignment per scene.
+| Asset | How to collaborate |
+| --- | --- |
+| Materials, Physics Materials, Lighting Settings and compatible ScriptableObjects | Auto-save the file or enable shared fields. The host controls lighting assignment per scene. |
+| Animation Clips, Animator Controllers, Animator Override Controllers, Audio Mixers, Timeline, Volume Profiles and Render Pipeline Assets | Lock the file before editing. PavX saves the Unity asset and its subassets together. |
+| Input Actions, Shader Graph, shader subgraphs, Visual Effect Graph and its subgraphs | Lock the file and save in its own editor. PavX transfers the saved source. Unity reimports it locally. |
+| TerrainData | Paint in the scene using the terrain tile system described below. |
+
+Install matching scripts, shaders and packages first. Use standalone assets under Assets. An animation embedded in an FBX stays part of that model. Graph nodes, tracks and animator states do not merge independently. The normal project review rules still apply. For example, incoming changes to mixers, override controllers, timelines and graph sources can require **Accept incoming** in **Project**. Check the revision before accepting and release the lock after saving.
 
 ### Collaborative Terrain
 

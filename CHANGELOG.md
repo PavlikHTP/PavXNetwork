@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.6.0-alpha.1
+
+### Host migration
+
+- Transfer hosting to a prepared backup after all guests opt in. The original host rejoins as an editor.
+- Recover from an unexpected host loss when a reachable backup retains a majority of the original group. A four-person session needs three survivors. A two-person session supports planned transfers only.
+- Finish transfers and exit Prefab Mode before handing over. Unsynchronized edits can be lost. Locks, selections, previews and Undo history reset on migration.
+
+### Presence and Live Preview
+
+- Show remote Move, Rotate, Scale, Rect, Transform and Box Collider handles. Hide gizmos or individual participants locally.
+- See join and leave notifications, latency indicators and selection shortcuts. Adjust voice volume for each participant.
+- Share supported Unity previews for Animation, Animator, Timeline, particles, audio and VFX with latency compensation and per-type receive settings.
+
+### Asset editing and testing
+
+- Add asset handlers for animation clips, override controllers, mixers, Timeline and render pipeline assets. Sync saved Shader Graph, VFX Graph and Input Actions sources.
+- Share serialization code across components and assets. Support independent field changes on compatible physics materials and lighting settings.
+- Add four-editor migration tests, paired gizmo and preview tests and an automated 60 FPS demo.
+
+### Compatibility
+
+- Update hosts and guests together. Scene protocol 21 replaces 20. Project protocol 3 is unchanged.
+- Both package variants declare Unity animation, audio, director and particle system dependencies. External requires the project's own LiteNetLib 2.1.2.
+
 ## 0.5.0-alpha.1
 
 ### Recovery and Undo

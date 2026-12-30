@@ -106,6 +106,8 @@ public static class PavXSession
         Loaded = false;
     }
 
+    internal static bool Owns(int actor,string id)=>owners.TryGetValue(id,out var owner) && owner==actor;
+
     public static void Select(int actor, string[] ids)
     {
         if (!Core.IsServer) return;

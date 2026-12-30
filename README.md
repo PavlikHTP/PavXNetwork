@@ -4,7 +4,7 @@
 
 **Build a Unity scene together in real time, directly in Edit Mode.**
 
-Unity 6.7+ &nbsp; · &nbsp; 0.5.0-alpha.1 &nbsp; · &nbsp; Noncommercial use
+Unity 6.7+ &nbsp; · &nbsp; 0.6.0-alpha.1 &nbsp; · &nbsp; Noncommercial use
 
 [Quick start](#quick-start) &nbsp; / &nbsp; [User guide](Documentation~/index.md) &nbsp; / &nbsp; [Changelog](CHANGELOG.md) &nbsp; / &nbsp; [Report a bug](https://github.com/PavlikHTP/PavXNetwork/issues)
 
@@ -22,18 +22,20 @@ Place props while a teammate sculpts the hillside. Open a prefab together, or wo
 | **Project History** | Review incoming changes, compare text revisions and restore earlier files. |
 
 > [!IMPORTANT]
-> Update the host and all guests to **0.5.0-alpha.1**. Scene protocol **20** is incompatible with **0.4.0-alpha.1** (protocol 16). Project protocol **3** is unchanged.
+> Update the host and all guests to **0.6.0-alpha.1**. Scene protocol **21** is incompatible with **0.5.0-alpha.1** (protocol 20). Project protocol **3** is unchanged.
 
-## What's new in 0.5
+## What's new in 0.6
 
-- **Independent scenes.** In Collaborative Project, use **People → Workspaces → Open & switch scene**. You can keep editing after the host closes your scene as long as the host stays connected. Use **Save scene to project** to publish your working copy.
-- **Chat and voice.** Leave a comment on a selected object or send a message in **Chat**. On Windows, enable voice and hold **F8** to talk. Change the key, check your microphone or enable voice activation in **Chat → Settings**.
-- **Undo and recovery.** Undo tracks your own edits to supported scene fields and protects newer changes from teammates. After a crash or reconnect, check **Tools → Recovery → Review scene copies** for local drafts. Recovery uses snapshots and cannot merge edits automatically.
-- **Large scenes.** Working scenes stream over TCP with progress, cancellation and reuse of matching blocks. The previous 128 MiB snapshot cap is gone.
+[Watch four Unity editors build an island together](https://pavlikhtp.github.io/PavXNetwork/#demo)
+
+- **Host migration.** With everyone’s consent, designate a reachable backup in **People → Participants**. Wait for **Backup ready** before handing over. Automatic recovery after a disconnect requires a majority of the original group. Two editors can transfer manually. [Migration limits](Documentation~/index.md#host-migration)
+- **Shared gizmos.** See which tool a teammate is using, frame their selection, check latency and adjust their voice volume. Hide a participant or all remote gizmos locally.
+- **Live Preview.** Use Unity’s normal controls for Animation, Animator, Timeline, particles, audio and VFX. Choose which previews to receive in **People → Participants**. [Supported controls and limits](Documentation~/index.md#live-preview)
+- **Live assets.** Sync animation clips, override controllers, mixers and Timeline assets. Save graph and Input Actions files in their own editors to share changes. Keep project backups before syncing.
 
 ## Quick start
 
-### Install PavX 0.5.0-alpha.1
+### Install PavX 0.6.0-alpha.1
 
 Extract the package or use a local checkout. In Unity, open **Window → Package Management → Package Manager → + → Install package from disk** and select PavX’s `package.json`.
 
@@ -45,13 +47,13 @@ Choose **Install package from git URL** and paste one URL. Unity needs Git on yo
 **Default** includes LiteNetLib 2.1.2 for the Editor.
 
 ```text
-https://github.com/PavlikHTP/PavXNetwork.git#v0.5.0-alpha.1
+https://github.com/PavlikHTP/PavXNetwork.git#v0.6.0-alpha.1
 ```
 
 **External** requires an existing LiteNetLib 2.1.2 installation for .NET Standard 2.1.
 
 ```text
-https://github.com/PavlikHTP/PavXNetwork.git#v0.5.0-alpha.1-external
+https://github.com/PavlikHTP/PavXNetwork.git#v0.6.0-alpha.1-external
 ```
 
 Both variants bundle Concentus and NAudio. Install only one variant. If moving from an Assets installation, commit your project first and remove the old PavXNetwork scripts.

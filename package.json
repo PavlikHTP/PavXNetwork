@@ -1,6 +1,6 @@
 {
   "name": "com.pavx.network",
-  "version": "0.5.0-alpha.1",
+  "version": "0.6.0-alpha.1",
   "displayName": "PavX Network",
   "description": "Collaborate in Unity Edit Mode with independent scene workspaces, project sync, object locks, chat and scene recovery.",
   "unity": "6000.7",
@@ -16,6 +16,10 @@
   "dependencies": {
     "com.unity.modules.uielements": "1.0.0",
     "com.unity.modules.imgui": "1.0.0",
+    "com.unity.modules.director": "1.0.0",
+    "com.unity.modules.animation": "1.0.0",
+    "com.unity.modules.audio": "1.0.0",
+    "com.unity.modules.particlesystem": "1.0.0",
     "com.unity.modules.terrain": "1.0.0",
     "com.unity.modules.terrainphysics": "1.0.0",
     "com.unity.modules.physics": "1.0.0",

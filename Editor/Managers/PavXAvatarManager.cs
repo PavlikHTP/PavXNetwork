@@ -21,6 +21,7 @@ public static class PavXAvatarManager
             av.name = $"{PavXTags.RemoteCameraPrefix}_{id}";
             av.hideFlags = HideFlags.HideAndDontSave;
             peerData.SetAvatar(av);
+            peerData.AvatarRenderer.enabled=!PavXPresence.DirectHidden(id);
 
             var mat = new Material(Shader.Find("Hidden/Internal-Colored"));
             mat.hideFlags = HideFlags.HideAndDontSave;

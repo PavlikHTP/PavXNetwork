@@ -13,6 +13,62 @@ using Object = UnityEngine.Object;
 [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
 public static partial class PavXNetworkCore
 {
+    static readonly Dictionary<Animator,(GlobalObjectId id, RuntimeAnimatorController previous, double until)> pendingControllers=new();
+    static double nextControllerCheck;
+
+    static bool DeferController(Component component, SerializedProperty prop, string value)
+    {
+        if(component is not Animator animator || prop.propertyPath!="m_Controller")return false;
+        pendingControllers.Remove(animator);
+        if(!PavXTeam.Enabled || !GlobalObjectId.TryParse(value,out var id) ||
+            (int)id.identifierType is not (1 or 3) || GlobalObjectId.GlobalObjectIdentifierToObjectSlow(id))return false;
+        // The scene channel can deliver the assignment before TCP finishes importing the asset.
+        pendingControllers[animator]=(id,animator.runtimeAnimatorController,EditorApplication.timeSinceStartup+120);
+        return true;
+    }
+
+    static void RetryControllers(double now)
+    {
+        if(pendingControllers.Count==0 || now<nextControllerCheck || EditorApplication.isUpdating || EditorApplication.isCompiling)return;
+        nextControllerCheck=now+.25;
+        foreach(var animator in new List<Animator>(pendingControllers.Keys))
+        {
+            if(!pendingControllers.TryGetValue(animator,out var pending))continue;
+            if(!animator || !PavXContexts.Contains(animator.gameObject) || animator.runtimeAnimatorController!=pending.previous)
+            {
+                pendingControllers.Remove(animator);
+                continue;
+            }
+            if(GlobalObjectId.GlobalObjectIdentifierToObjectSlow(pending.id) is not RuntimeAnimatorController controller)
+            {
+                if(now<pending.until)continue;
+                pendingControllers.Remove(animator);
+                Debug.LogWarning("[PavX] Animator controller unavailable. Check project transfers and exclusions. "+pending.id,animator);
+                continue;
+            }
+            pendingControllers.Remove(animator);
+            IsApplyingRemoteChange=IsInternalHierarchyChange=true;
+            try
+            {
+                using var so=new SerializedObject(animator);
+                var prop=so.FindProperty("m_Controller");
+                if(!PavXGuard.Field(prop))continue;
+                prop.objectReferenceValue=controller;
+                CommitRemoteField(so,animator);
+                UnityEditorInternal.InternalEditorUtility.RepaintAllViews();
+            }
+            finally{IsApplyingRemoteChange=IsInternalHierarchyChange=false;}
+        }
+    }
+
+    static void CommitRemoteField(SerializedObject so,Component comp)
+    {
+        bool changed=so.ApplyModifiedPropertiesWithoutUndo();
+        if(PrefabUtility.IsPartOfPrefabInstance(comp))PrefabUtility.RecordPrefabInstancePropertyModifications(comp);
+        EditorUtility.SetDirty(comp);
+        if(changed)PavXUndo.Remote(comp);
+    }
+
     public static NetManager Manager;
     private static EventBasedNetListener _listener;
     private static NetPacketProcessor _processor;
@@ -31,6 +87,8 @@ public static partial class PavXNetworkCore
     static PavXWire wire;
     static double nextCamera,nextSweep;
     static bool stopping;
+    internal static bool LocalOnly=>loopback;
+    internal static string MigrationPassword=>SessionPassword;
     private static string SessionPassword = "";
 
     public static UserInfoMessage LocalUser = new UserInfoMessage
@@ -192,20 +250,25 @@ public static partial class PavXNetworkCore
 
     public static void Dial(string ip,int port)
     {
-        Manager.Connect(ip,port,"PavX-20");
+        Manager.Connect(ip,port,"PavX-21");
         PavXLogManager.Log($"[SYS] Connecting to {ip}:{port}...");
     }
 
     public static void Stop()
     {
         stopping=true;
+        PavXMigration.Reset();
         declined=false;
         PavXLocalTest.EndSession();
+        PavXLivePreview.Clear();
+        PavXPresence.Reset();
         PavXVoice.Reset();
         PavXUndo.Clear();
         PavXChat.Reset();
         PavXContexts.Reset();
         PavXRecovery.Stop();
+        pendingControllers.Clear();
+        nextControllerCheck=0;
         PavXAssets.ClearLive();
         PavXSnapshotTcp.Reset();
         PavXAssetTcp.Reset();
@@ -242,7 +305,7 @@ public static partial class PavXNetworkCore
         PavXSession.Reset();
         PavXAvatarManager.ActivePings.Clear();
         PavXHierarchyManager.Clear();
-        GlobalIdManager.Reset();
+        if(!PavXMigration.Promoting)GlobalIdManager.Reset();
     }
 
     public static void KickPeer(int id)
@@ -354,12 +417,12 @@ public static partial class PavXNetworkCore
         
         _listener.ConnectionRequestEvent += request =>
         {
-            if(!IsServer || Manager.ConnectedPeersCount>=MaxPeers) {request.Reject();return;}
-            request.AcceptIfKey("PavX-20");
+            if(!IsServer || PavXMigration.Pending || Manager.ConnectedPeersCount>=MaxPeers) {request.Reject();return;}
+            request.AcceptIfKey("PavX-21");
         };
         wire=new PavXWire(IsServer,SessionPassword,peer =>
         {
-            if(IsServer && PavXGuard.GuestsReadOnly) PavXGuard.ReadOnly.Add(peer.Id);
+            if(IsServer)PavXMigration.RosterChanged(peer.Id);
             if(PavXTeam.Enabled)PavXAssetTcp.Register(peer,IsServer,wire);
             if(PavXTeam.Enabled)PavXTeam.Start(peer,IsServer,Finish);
             else Finish();
@@ -381,6 +444,8 @@ public static partial class PavXNetworkCore
                 Peers[peer.Id]=new PavXPeerData(peer.Id,new UserInfoMessage{Nick="Connecting..."});
                 if(IsServer || !PavXTeam.Enabled)SendToPeer(peer,LocalUser);
                 if(!IsServer)return;
+                if(PavXGuard.GuestsReadOnly && !PavXGuard.ReadOnly.Contains(peer.Id))
+                    SendToPeer(peer,new PavXContextMessage{Op="role",Actor=0});
                 _writer.Reset();
                 SyncSceneToPeer(peer,PavXTeam.Enabled,preferred);
                 PavXChat.History(peer);
@@ -388,6 +453,10 @@ public static partial class PavXNetworkCore
             }
         },Receive,new byte[]{(byte)SyncIntervalMs,(byte)MaxPeers,
             (byte)(PavXTeam.Enabled?15:0),(byte)(PavXGuard.GuestsReadOnly?1:0)},ApproveSession);
+        wire.ResumeTicket=PavXMigration.Ticket;
+        wire.Accepted=(peer,token)=>{
+            if(!PavXMigration.EditorTicket(token) && PavXGuard.GuestsReadOnly)PavXGuard.ReadOnly.Add(peer.Id);
+        };
         _listener.PeerConnectedEvent += peer=>wire.Open(peer,EditorApplication.timeSinceStartup);
         _processor.SubscribeReusable<PavXChat.Line,NetPeer>(PavXChat.Receive);
         _processor.SubscribeReusable<PavXContextMessage,NetPeer>(PavXContexts.Receive);
@@ -397,6 +466,8 @@ public static partial class PavXNetworkCore
         _listener.PeerDisconnectedEvent += (peer, info) =>
         {
             if(stopping)return;
+            if(IsServer)PavXLivePreview.Left(peer.Id);else PavXLivePreview.Clear();
+            PavXPresence.Disconnected(peer.Id);
             PavXVoice.Close(peer.Id);
             PavXChat.Close(peer.Id);
             wire.Close(peer);
@@ -409,7 +480,13 @@ public static partial class PavXNetworkCore
             PavXTeam.Close(peer);
             PavXSceneDelta.Close(peer);
             PavXHealth.Close(peer.Id);
-            if(!IsServer)PavXRecovery.Lost(info.Reason==DisconnectReason.RemoteConnectionClose && info.AdditionalData!=null && info.AdditionalData.AvailableBytes>0);
+            if(IsServer)PavXMigration.Departed(peer.Id,info.Reason==DisconnectReason.Timeout || info.Reason==DisconnectReason.PeerNotFound || info.Reason==DisconnectReason.HostUnreachable);
+            else
+            {
+                bool closed=info.Reason==DisconnectReason.RemoteConnectionClose;
+                if(!PavXMigration.Lost(!closed))
+                    PavXRecovery.Lost(closed && info.AdditionalData!=null && info.AdditionalData.AvailableBytes>0);
+            }
             if (Peers.TryGetValue(peer.Id, out var data))
             {
                 data.DestroyAvatar();
@@ -443,6 +520,7 @@ public static partial class PavXNetworkCore
             if (IsServer || PavXSession.Loaded) return;
             if(!PavXRecovery.Complete(msg.Count)) throw new InvalidOperationException($"Snapshot failed: expected {msg.Count} objects, registered {PavXHierarchyManager.Count}");
             PavXSession.Loaded = true;
+            PavXMigration.Joined();
             PavXLogManager.Log($"[SYNC] Host snapshot received ({msg.Count} objects)", NetLogType.Success);
         });
 
@@ -458,6 +536,7 @@ public static partial class PavXNetworkCore
             if(string.IsNullOrWhiteSpace(msg.Nick)||!PavXGuard.Finite(msg.R,msg.G,msg.B))return;
             if(PavXTeam.Enabled && !IsServer && peerData.Info.Nick=="Connecting...")SendToPeer(peer,LocalUser);
             peerData.Info = new UserInfoMessage { Nick = msg.Nick, R = msg.R, G = msg.G, B = msg.B, IsActive = msg.IsActive };
+            PavXPresence.Connected(peer.Id,msg.Nick);
             EditorApplication.RepaintHierarchyWindow();
         });
 
@@ -686,12 +765,10 @@ public static partial class PavXNetworkCore
                 using var so = new SerializedObject(comp);
                 SerializedProperty prop = so.FindProperty(msg.PropertyPath);
                 if(!PavXGuard.Field(prop))return;
+                if(!DeferController(comp,prop,msg.Value))
                 {
                     PavXPropertyMapper.Apply(prop, msg.Value);
-                    bool changed=so.ApplyModifiedPropertiesWithoutUndo();
-                    if (PrefabUtility.IsPartOfPrefabInstance(comp)) PrefabUtility.RecordPrefabInstancePropertyModifications(comp);
-                    EditorUtility.SetDirty(comp);
-                    if(changed)PavXUndo.Remote(comp);
+                    CommitRemoteField(so,comp);
                 }
             }
             catch (Exception e) { PavXLogManager.Log($"[FIELD] {msg.PropertyPath} skipped. {e.Message}",NetLogType.Warning); return; }
@@ -883,10 +960,13 @@ public static partial class PavXNetworkCore
             }
         }
 
+        PavXSharedGizmos.Capture(sceneView);
         PavXSelectionHandler.DrawSceneLocks(sceneView.camera);
         if(PrefabStageUtility.GetCurrentPrefabStage()==null)PavXTerrain.Draw();
+        if(PavXPresence.Hidden)return;
         foreach (PavXPingData ping in PavXAvatarManager.ActivePings)
         {
+            if(ping.peerId>=0 && PavXPresence.DirectHidden(ping.peerId))continue;
             Color c = Color.white;
             string n = LocalUser.Nick;
             if (ping.peerId != -1 && Peers.TryGetValue(ping.peerId, out var data))
@@ -904,7 +984,7 @@ public static partial class PavXNetworkCore
 
         foreach (PavXPeerData data in Peers.Values)
         {
-            if (data.Avatar == null) continue;
+            if (data.Avatar == null || PavXPresence.DirectHidden(data.PeerId)) continue;
             var ui = data.Info;
             Color c = new Color(ui.R, ui.G, ui.B, ui.IsActive ? 0.15f : 0.05f);
             Handles.color = c;
@@ -935,12 +1015,14 @@ public static partial class PavXNetworkCore
         Manager.PollEvents();
         if(declined){Stop();return;}
         double now=EditorApplication.timeSinceStartup;
-        if(wire==null)return;
+        if(wire==null || PavXMigration.Tick(now))return;
         if(now>nextSweep){wire.Expire(now);nextSweep=now+1;}
         PavXRecovery.Tick(now);
         PavXAssetTcp.Poll(now);
         PavXSnapshotTcp.Poll();
         PavXTeam.Tick();
+        if(Ready)PavXLivePreview.Tick(now);
+        if(Ready)RetryControllers(now);
         if(Ready)PavXCollab.Tick(now);
         if(Ready)PavXAssets.TickLive(now);
         if(Ready && Peers.Count>0)PavXEnvironment.Tick(now);

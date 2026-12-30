@@ -107,6 +107,30 @@ public static class WorkspaceFour
             var active=SceneManager.GetActiveScene();
             if(step==3 && active.GetRootGameObjects().Any(x=>x.name==SceneName) && SceneManager.sceneCount==(user=="Host"?2:1))
             {
+                if(PavXPresence.Count!=3)return;
+                var controlWindow=EditorWindow.GetWindow<PavXNetworkWindow>();
+                var roster=controlWindow.rootVisualElement.Q("roster");
+                PavXPresence.Roster(roster);
+                var labels=roster.Query<Label>(name:"peer").ToList();
+                if(!users.Where(u=>u!=user).All(u=>labels.Any(l=>l.text.StartsWith(u))))return;
+                if(roster.Query<Label>(name:"ping").ToList().Count!=3)throw new Exception("Missing ping");
+                roster.Q<Toggle>("hideParticipants").value=true;
+                if(!PavXPresence.Hidden)throw new Exception("Visibility");
+                roster.Q<Toggle>("hideParticipants").value=false;
+#if UNITY_EDITOR_WIN
+                var sliders=roster.Query<SliderInt>(name:"volume").ToList();
+                sliders[0].value=37;
+                PavXPresence.Roster(roster);
+                if(sliders.Count!=3 || PavXVoice.Volume(user=="Host"?Core.Peers.Keys.First():-1)!=37 || sliders[0].value!=37 || sliders[1].value!=100)throw new Exception("Mix");
+#endif
+                var selected=active.GetRootGameObjects().First(x=>x.name==SceneName);
+                int testActor=int.MaxValue;
+                PavXSelectionHandler.UpdateRemoteSelection(testActor,new[]{GlobalIdManager.GetId(selected,Core.LocalUser.Nick)});
+                if(PavXSelectionHandler.Target(testActor)!=selected)throw new Exception("Frame target");
+                PavXSelectionHandler.UpdateRemoteSelection(testActor,Array.Empty<string>());
+                if(PavXSelectionHandler.Target(testActor))throw new Exception("Stale target");
+                controlWindow.Close();
+                Debug.Log("PASS participant controls");
                 Flag("active");step++;
             }
             if(step==4 && All("active"))

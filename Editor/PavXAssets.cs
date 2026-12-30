@@ -13,7 +13,7 @@ public static partial class PavXAssets
         using(var hash=SHA256.Create()) return BitConverter.ToString(hash.ComputeHash(bytes)).Replace("-","");
     }
     static bool ValidId(string id) => id!=null && Regex.IsMatch(id,@"\A[a-f0-9]{32}\z");
-    static bool Safe(string path)
+    internal static bool Safe(string path)
     {
         if(PavXTeam.Ignored(path) || string.IsNullOrEmpty(path) || !path.StartsWith("Assets/",StringComparison.Ordinal) ||
             path.Contains("..") || path.Contains("\\"))return false;

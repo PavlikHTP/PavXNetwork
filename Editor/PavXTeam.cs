@@ -50,11 +50,11 @@ internal static class PavXTeam
         };
     }
 
-    static string projectId;
+    static string projectId,sharedRules;
     internal static void Begin(bool hosting=false)
     {
-        rules=Paths.Ignore.Load(Root);
-        if(!hosting)return;
+        rules=Paths.Ignore.Load(Root,sharedRules??"");
+        if(!hosting || sharedRules!=null)return;
         string folder=Store(Root);
         Directory.CreateDirectory(folder);
         string file=Path.Combine(folder,"project.id");
@@ -68,6 +68,7 @@ internal static class PavXTeam
     {
         resolutions.Clear();
         rules=null;
+        if(!PavXMigration.Promoting)sharedRules=projectId=null;
         Status="";
         Interlocked.Exchange(ref received,0);
         Interlocked.Exchange(ref sentBytes,0);
@@ -158,12 +159,12 @@ internal static class PavXTeam
             default:return true;
         }
     }
-    static bool Busy(string path)
+    static bool Busy(string path,bool resolving=false)
     {
         path=Asset(path);
         if(!path.StartsWith("Assets/"))return false;
         if(SceneManager.GetSceneByPath(path).isLoaded || PrefabStageUtility.GetCurrentPrefabStage()?.assetPath==path)return true;
-        return AssetDatabase.IsMainAssetAtPathLoaded(path) && AssetDatabase.LoadAllAssetsAtPath(path).Any(x=>x && EditorUtility.IsDirty(x));
+        return PavXAssetSync.HasDirtyObjects(path,resolving);
     }
 
     // Replace from a sibling temp file so an interrupted copy never truncates the original.
@@ -288,7 +289,7 @@ internal static class PavXTeam
     }
     internal static void Start(NetPeer peer,bool host,Action<string> ready)
     {
-        var link=new Link{preferred=host?"":SceneManager.GetActiveScene().path,root=Root,peer=peer,host=host,ignore=rules,pipe=PavXAssetTcp.Get(peer)};
+        var link=new Link{preferred=host?"":PavXMigration.Preferred??SceneManager.GetActiveScene().path,root=Root,peer=peer,host=host,ignore=rules,pipe=PavXAssetTcp.Get(peer)};
         Status="Comparing saved project files…";
         Task.Run(()=>link.Run(ready));
     }
@@ -355,12 +356,13 @@ internal static class PavXTeam
             try
             {
                 tcp=pipe.Open();
-                if(host){Text(Op.Summary,projectId);Text(Op.Summary,ignore.Team);}
+                if(host){Text(Op.Summary,projectId);Text(Op.Summary,sharedRules??ignore.Team);}
                 else
                 {
-                    Guid.ParseExact(Read(Op.Summary),"N");
-                    ignore=Paths.Ignore.Load(root,Read(Op.Summary));
-                    Main(()=>rules=ignore);
+                    string id=Guid.ParseExact(Read(Op.Summary),"N").ToString("N");
+                    string exclusions=Read(Op.Summary);
+                    ignore=Paths.Ignore.Load(root,exclusions);
+                    Main(()=>{rules=ignore;sharedRules=exclusions;projectId=id;});
                 }
                 bool first=true;
                 do
@@ -459,7 +461,13 @@ internal static class PavXTeam
                     else common[x.path]=x.hash;
                 }
             }
-            Remember();
+            // A paused asset may change on disk during field editing. It has not
+            // been offered over TCP, so keep its last advertised revision.
+            foreach(var change in changes)
+            {
+                if(change.hash=="")sent.Remove(change.path);
+                else sent[change.path]=change.hash;
+            }
         }
         void Download(Revision x)
         {
@@ -633,7 +641,7 @@ internal static class PavXTeam
                 foreach(var group in changes.GroupBy(x=>Asset(x.path)).OrderBy(g=>g.All(x=>x.hash=="")?-g.Key.Length:g.Key.Length))
                 {
                     bool denied=host && (PavXCollab.Locked(group.Key,peer.Id) || PavXCollab.Editing(group.Key));
-                    bool conflict=denied || blocked.Contains(group.Key) || group.Any(Conflict) || Busy(group.Key);
+                    bool conflict=denied || blocked.Contains(group.Key) || group.Any(Conflict) || Busy(group.Key,resolving);
                     bool review=conflict || group.Any(x=>!x.path.StartsWith("Assets/") || (!x.folder && Review(x.path)));
                     if(!conflict && approved && (initial || resolving || group.All(x=>Executable(x.path))))review=false;
                     if(group.Any(x=>x.folder && x.hash=="") && Directory.Exists(group.Key) &&

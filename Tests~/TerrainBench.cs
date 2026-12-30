@@ -95,7 +95,7 @@ internal static class TerrainBench
                 stage=1;
             }
             if(!Core.Ready || Core.Peers.Count==0)return;
-            var t=UnityEngine.Object.FindFirstObjectByType<Terrain>();
+            var t=UnityEngine.Object.FindAnyObjectByType<Terrain>();
             if(!t || !t.terrainData || !PavXTerrain.Ready(GlobalIdManager.GetId(t.gameObject,"probe")))return;
             d=t.terrainData;
             float goal=.42f+.04f*round;

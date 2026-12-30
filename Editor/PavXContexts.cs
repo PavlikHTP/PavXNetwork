@@ -214,9 +214,11 @@ internal static partial class PavXContexts
         foreach(var p in Peers())Send(p,op,key,text,actor);
     }
     static string Title(Scene scene)=>string.IsNullOrEmpty(scene.path)?scene.name:scene.path;
+    internal static bool InTransit=>transfers.Count>0 || entering.Count>0 || wantedScene!="" || SharedPrefab!=null;
+    internal static string WorkspaceTitle(Scene scene)=>Find(scene)?.title??Title(scene);
     static Room AddScene(Scene scene)
     {
-        var r=new Room{key="s"+Guid.NewGuid().ToString("N"),scene=scene,title=Title(scene)};
+        var r=new Room{key="s"+Guid.NewGuid().ToString("N"),scene=scene,title=PavXMigration.Title(scene)??Title(scene)};
         rooms.Add(r.key,r);revision++;
         return r;
     }
@@ -344,6 +346,10 @@ internal static partial class PavXContexts
     internal static void Receive(Msg m,NetPeer peer)
     {
         if(m.Key==null || m.Key.Length>64 || m.Text==null)return;
+        if(m.Op=="migration"){PavXMigration.Receive(m,peer);return;}
+        if(m.Op=="preview"){PavXLivePreview.Receive(m,peer);return;}
+        if(m.Op=="gizmo"){PavXSharedGizmos.Receive(m,peer);return;}
+        if(m.Op=="presence"){PavXPresence.Receive(m.Text,m.Actor);return;}
         if(m.Op=="listenVoice"){if(Core.IsServer)PavXVoice.Listen(peer.Id,m.Actor==1);return;}
         if(SceneControl(m,peer))return;
         if(PavXCollab.Receive(m,peer))return;
@@ -404,7 +410,7 @@ internal static partial class PavXContexts
         if(m.Op=="role"){PavXGuard.GuestsReadOnly=m.Actor==1;return;}
         if(m.Op=="lighting"){PavXAssets.SetLighting(m.Key,m.Text);return;}
         if(m.Op=="where"){if(m.Actor==-1 && m.Key!=Current())Core.Peers[peer.Id].DestroyAvatar();people[m.Actor]=(m.Key,m.Text);return;}
-        if(m.Op=="left"){people.Remove(m.Actor);return;}
+        if(m.Op=="left"){PavXLivePreview.Left(m.Actor);PavXPresence.Left(m.Actor);people.Remove(m.Actor);return;}
         if(m.Op=="remove"){if(rooms.TryGetValue(m.Key,out var old))Remove(old);return;}
         if(m.Op=="rename"){if(rooms.TryGetValue(m.Key,out var old))old.title=m.Text;return;}
         if(m.Op=="primary" || m.Op=="scene" || m.Op=="prefab")

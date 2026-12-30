@@ -2,6 +2,9 @@ PavX Network Noncommercial Source-Sharing License 1.0
 
 Copyright (c) 2026 PavX
 
+Release 0.6.0-alpha.1 (Default and External)
+Third-party components retain the licenses listed in Third Party Notices.md.
+
 1. Scope and permission
 
 This license covers PavX Network and modifications to it (the Software).

@@ -50,7 +50,7 @@ internal static class PavXFieldTree
         var target = call.FindPropertyRelative("m_Target");
         string method = call.FindPropertyRelative("m_MethodName")?.stringValue;
         if (target == null || !target.objectReferenceValue || string.IsNullOrEmpty(method)) return null;
-        string id = PavXComponentManager.GetValueAsString(target);
+        string id = PavXSerialization.Read(target);
         return string.IsNullOrEmpty(id) ? null : id + "|" + method;
     }
 
@@ -79,7 +79,7 @@ internal static class PavXFieldTree
             var binding = Binding(field);
             if (!PavXGuard.Field(field) && binding == null) continue;
             string value = field.propertyType == Kind.ManagedReference ? field.managedReferenceFullTypename :
-                PavXComponentManager.GetValueAsString(field);
+                PavXSerialization.Read(field);
             if (value == null) continue;
             string path = field.propertyPath.Substring(root.propertyPath.Length);
             remaining -= path.Length + value.Length;
@@ -126,7 +126,7 @@ internal static class PavXFieldTree
             if (!PavXGuard.Field(field))
             {
                 if (field.editable && !string.IsNullOrEmpty(node.binding) && node.binding == Binding(field))
-                    PavXPropertyMapper.Apply(field, node.value);
+                    PavXSerialization.Apply(field, node.value);
                 continue;
             }
             if (node.kind == Kind.ManagedReference)
@@ -138,7 +138,7 @@ internal static class PavXFieldTree
             if (node.kind == Kind.Generic) throw new FormatException("Unexpected nested group.");
             if (node.kind == Kind.ArraySize && (!int.TryParse(node.value, out int size) || size < 0 || (remaining -= size) < 0))
                 throw new FormatException("Invalid collection size.");
-            PavXPropertyMapper.Apply(field, node.value);
+            PavXSerialization.Apply(field, node.value);
         }
         CheckKeys(so.FindProperty(prefix));
     }

@@ -30,6 +30,7 @@ public static class PavXSelectionHandler
         _peerSelections.Clear();
         owners.Clear();
         PavXOutline.Release();
+        PavXSharedGizmos.Clear();
         _lastSelectionHash.Clear();
     }
 
@@ -49,6 +50,17 @@ public static class PavXSelectionHandler
             }
             _peerSelections[peerId] = newRemoteSelection;
         }
+    }
+
+    internal static bool SelectedBy(int actor,GameObject go)=>
+        _peerSelections.TryGetValue(actor,out var ids) && ids.Contains(go.GetEntityId());
+
+    internal static GameObject Target(int actor)
+    {
+        if(_peerSelections.TryGetValue(actor,out var ids))
+            foreach(var id in ids)
+                if(EditorUtility.EntityIdToObject(id) is GameObject go && go && PavXContexts.VisibleToLocal(go))return go;
+        return null;
     }
 
     public static bool IsObjectLocked(EntityId entityId, out PavXPeerData owner)
@@ -132,7 +144,10 @@ public static class PavXSelectionHandler
         {
             foreach (var cache in _peerSelections)
                 if (FindOwner(cache.Key, out var peer) && peer.Info != null)
+                {
                     PavXOutline.Draw(camera, cache.Value, peer.Info);
+                    PavXSharedGizmos.Draw(camera,cache.Key);
+                }
         }
     }
 

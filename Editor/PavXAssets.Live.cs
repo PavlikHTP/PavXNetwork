@@ -5,7 +5,6 @@ using System.Collections.Generic;
 using System.Linq;
 using LiteNetLib;
 using UnityEditor;
-using UnityEditor.Animations;
 using UnityEngine;
 using UnityEngine.UIElements;
 using Core=PavXNetworkCore;
@@ -16,10 +15,12 @@ public static partial class PavXAssets
     {
         internal string path;
         internal DateTime written;
+        internal PavXAssetSync.Handler handler;
         internal UnityEngine.Object[] objects;
         internal bool Dirty=>objects.Any(o=>o && EditorUtility.IsDirty(o));
     }
     static readonly Dictionary<string,Shared> shared=new();
+    static readonly HashSet<string> pinned=new();
     static readonly Dictionary<string,string> lighting=new();
     static int revision;
     static double nextLive;
@@ -35,34 +36,32 @@ public static partial class PavXAssets
             var asset=EditorUtility.EntityIdToObject(change.entityId);
             if(!asset || !EditorUtility.IsPersistent(asset))continue;
             string path=AssetDatabase.GetAssetPath(asset);
-            if(path.StartsWith("Assets/") && SupportedExtension(Path.GetExtension(path).ToLowerInvariant()))
+            if(path.StartsWith("Assets/") && PavXAssetSync.Supports(path))
                 changedAssets.Add(path);
         }
     }
     internal static void ClearLive()
     {
-        changedAssets.Clear();shared.Clear();lighting.Clear();revision++;nextLive=0;
+        changedAssets.Clear();shared.Clear();pinned.Clear();lighting.Clear();revision++;nextLive=0;
     }
-    static bool Extra(string ext)=>ext==".asset" || ext==".lighting";
-    static bool SupportedExtension(string ext)=>ext==".mat" || ext==".controller" || ext==".physicmaterial" || Extra(ext);
-    static bool Editable(string path)
+    internal static void Reimported(string path)
     {
-        if(!PavXTeam.Enabled || !Safe(path) || PavXTeam.Generated(path))return false;
-        string ext=Path.GetExtension(path).ToLowerInvariant();
-        if(!SupportedExtension(ext))return false;
-        var main=AssetDatabase.LoadMainAssetAtPath(path);
-        if(!main)return false;
-        if(main is Material || main is PhysicsMaterial || main is AnimatorController || main is LightingSettings)return true;
-        return main is ScriptableObject && !(main is EditorWindow) && !(main is UnityEditor.Editor) &&
-            (PavXGuard.AllowScripts || main.GetType().FullName=="UnityEngine.Rendering.VolumeProfile");
+        if(PavXAssetSync.Source(path) || pinned.Contains(AssetDatabase.AssetPathToGUID(path)))
+            changedAssets.Add(path);
     }
-    static void Track(string path,bool refresh=false)
+
+    static bool Track(string path,bool refresh=false)
     {
-        if(!Editable(path))return;
+        var handler=PavXAssetSync.Resolve(path);
+        if(handler==null)return false;
         string id=AssetDatabase.AssetPathToGUID(path);
-        if(!ValidId(id) || (!refresh && shared.ContainsKey(id)))return;
-        shared[id]=new Shared{path=path,written=File.GetLastWriteTimeUtc(path),objects=AssetDatabase.LoadAllAssetsAtPath(path)};
+        if(!ValidId(id))return false;
+        if(!refresh && shared.ContainsKey(id))return true;
+        var objects=handler.Strategy==PavXAssetSync.Mode.Native
+            ?AssetDatabase.LoadAllAssetsAtPath(path):Array.Empty<UnityEngine.Object>();
+        shared[id]=new Shared{path=path,handler=handler,written=File.GetLastWriteTimeUtc(path),objects=objects};
         revision++;
+        return true;
     }
     static void ShareSelected()
     {
@@ -76,14 +75,28 @@ public static partial class PavXAssets
     }
     internal static bool Share(string path)
     {
-        if(!Core.IsServer || !Core.Ready || !Editable(path) || PavXCollab.Locked(path))return false;
+        if(!Core.IsServer || !Core.Ready || PavXCollab.Locked(path) || PavXCollab.Editing(path))return false;
+        if(!Track(path,true))return false;
         string id=AssetDatabase.AssetPathToGUID(path);
-        AssetDatabase.SaveAssetIfDirty(new GUID(id));
-        Track(path,true);return true;
+        if(shared[id].handler.Strategy==PavXAssetSync.Mode.Native)AssetDatabase.SaveAssetIfDirty(new GUID(id));
+        pinned.Add(id);
+        foreach(int actor in Core.Peers.Keys.ToArray())
+            if(Core.Manager.GetPeerById(actor) is NetPeer peer)DescribeAsset(peer,id);
+        return true;
+    }
+    static void DescribeAsset(NetPeer peer,string id)=>
+        Core.SendToPeer(peer,new PavXContextMessage{Op="liveAsset",Text=id});
+    internal static void Follow(string id)
+    {
+        if(Core.IsServer || !PavXTeam.Enabled || !ValidId(id))return;
+        pinned.Add(id);
+        string path=AssetDatabase.GUIDToAssetPath(id);
+        if(!string.IsNullOrEmpty(path))Track(path,true);
     }
     internal static void DescribeLive(NetPeer peer)
     {
         if(!PavXTeam.Enabled || !Core.IsServer)return;
+        foreach(string id in pinned)DescribeAsset(peer,id);
         UpdateLighting(peer);
     }
 
@@ -97,10 +110,9 @@ public static partial class PavXAssets
             string id=string.IsNullOrEmpty(path)?"":AssetDatabase.AssetPathToGUID(path);
             bool known=lighting.TryGetValue(key,out var old);
             if(joining==null && known && old==id)continue;
-            if(id!="" && !Editable(path))continue;
+            if(id!="" && !Track(path))continue;
             lighting[key]=id;
             if(id=="" && (!known || old==""))continue;
-            if(id!="")Track(path);
             foreach(int actor in Core.Peers.Keys.ToArray())
             {
                 if(Core.Manager.GetPeerById(actor) is not NetPeer peer || (joining!=null && peer!=joining && old==id))continue;
@@ -134,16 +146,16 @@ public static partial class PavXAssets
             var item=pair.Value;
             try
             {
-                if(!File.Exists(item.path) || AssetDatabase.AssetPathToGUID(item.path)!=pair.Key)
+                if(PavXTeam.Ignored(item.path) || !File.Exists(item.path) || AssetDatabase.AssetPathToGUID(item.path)!=pair.Key)
                 {
-                    shared.Remove(pair.Key);revision++;continue;
+                    shared.Remove(pair.Key);pinned.Remove(pair.Key);revision++;continue;
                 }
                 if(PavXCollab.Locked(item.path) || PavXCollab.Editing(item.path))continue;
                 bool dirty=item.Dirty;
                 if(!dirty && File.GetLastWriteTimeUtc(item.path)==item.written)continue;
                 if(dirty)AssetDatabase.SaveAssetIfDirty(new GUID(pair.Key));
                 if(File.GetLastWriteTimeUtc(item.path)==item.written)continue;
-                Track(item.path,true);
+                if(!Track(item.path,true)){shared.Remove(pair.Key);pinned.Remove(pair.Key);revision++;}
             }
             catch(Exception e){Debug.LogWarning("[PavX] Live asset: "+e.Message);}
         }
@@ -154,13 +166,14 @@ public static partial class PavXAssets
         panel.style.display=active && PavXTeam.Enabled?DisplayStyle.Flex:DisplayStyle.None;
         if(!active || !PavXTeam.Enabled || Equals(panel.userData,(revision,viewer)))return;
         panel.Clear();panel.userData=(revision,viewer);
-        panel.Add(new Label($"Live assets ({shared.Count}) · {(viewer?"Viewer":"Auto-save")}"){name="liveHeading"});
+        panel.Add(new Label($"Live assets ({shared.Count}) · {(viewer?"Viewer":"Collaborative Project")}"){name="liveHeading"});
         if(Core.IsServer)panel.Add(new Button(ShareSelected){text="Share selected assets"});
         foreach(var asset in shared.Values.OrderBy(x=>x.path))
         {
             var button=new Button(()=>Selection.activeObject=AssetDatabase.LoadMainAssetAtPath(asset.path)){
-                text=Path.GetFileName(asset.path),tooltip=asset.path,enableRichText=false};
+                text=Path.GetFileName(asset.path),tooltip=asset.path+"\n"+asset.handler.Description,enableRichText=false};
             panel.Add(button);
+            panel.Add(new Label(asset.handler.Description));
         }
     }
 }

@@ -68,12 +68,12 @@ internal static partial class PavXVoice
         Frames++;
 #if UNITY_EDITOR_WIN
         if(!Enabled || Muted || !Core.Ready || Error!="")return;
-        Speaker=Core.IsServer?user.Info.Nick:PavXChat.Name(actor);
+        Speaker=Core.IsServer?user.Info.Nick:(PavXPresence.Name(actor)??PavXChat.Name(actor));
         until=Now+.35;
         if(!players.TryGetValue(actor,out var p))
         {
             if(players.Count>=16)return;
-            players[actor]=p=new Player();
+            players[actor]=p=new Player{gain=Volume(actor)};
         }
         p.last=Now;
         p.Push(packet);
@@ -165,6 +165,7 @@ internal static partial class PavXVoice
         OpusDecoder decoder;
         readonly short[] pcm=new short[Samples];
         readonly byte[] bytes=new byte[Samples*2];
+        internal volatile int gain;
         internal double last;
         internal void Push(byte[] packet)
         {
@@ -207,7 +208,7 @@ internal static partial class PavXVoice
         void Decode(byte[] packet,int offset,int length)
         {
             int n=decoder.Decode(packet,offset,length,pcm,0,Samples,false);
-            Adjust(pcm,n,outputGain);
+            Adjust(pcm,n,outputGain*gain/100);
             Buffer.BlockCopy(pcm,0,bytes,0,n*2);
             buffer.AddSamples(bytes,0,n*2);
         }
@@ -257,14 +258,28 @@ internal static partial class PavXVoice
         }
 #endif
     }
+    static readonly Dictionary<int,int> volumes=new();
+    internal static int Volume(int actor)=>volumes.TryGetValue(actor,out int value)?value:100;
+    internal static void SetVolume(int actor,int value)
+    {
+        volumes[actor]=Math.Clamp(value,0,200);
+#if UNITY_EDITOR_WIN
+        if(players.TryGetValue(actor,out var player))player.gain=volumes[actor];
+#endif
+    }
+    internal static void Forget(int actor)
+    {
+        volumes.Remove(actor);
+#if UNITY_EDITOR_WIN
+        if(players.Remove(actor,out var player))player.Dispose();
+#endif
+    }
     internal static void Close(int id)
     {
         if(!Core.IsServer){Reset();return;}
         listeners.Remove(id);
         limits.Remove(id);
-#if UNITY_EDITOR_WIN
-        if(Core.IsServer && players.Remove(id,out var p))p.Dispose();
-#endif
+        Forget(id);
     }
-    internal static void Reset(){Enabled=false;Enable(false);listeners.Clear();limits.Clear();Frames=0;until=0;Muted=false;}
+    internal static void Reset(){volumes.Clear();Enabled=false;Enable(false);listeners.Clear();limits.Clear();Frames=0;until=0;Muted=false;}
 }

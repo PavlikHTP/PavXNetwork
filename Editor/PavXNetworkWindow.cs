@@ -130,6 +130,7 @@ public class PavXNetworkWindow : EditorWindow
         }
         Q<DropdownField>("profile").RegisterValueChangedCallback(e=>{Load(e.newValue);Populate();});
         PavXChat.Bind(shell);
+        PavXLivePreview.Bind(shell.Q("previewSettings"));
         Button("cancelScene",PavXSnapshotTcp.Cancel);
         Button("save",()=>{Save();Refresh();});
         Button("saveAs",SaveAs);
@@ -356,7 +357,7 @@ public class PavXNetworkWindow : EditorWindow
             Visible("cancelScene",PavXSnapshotTcp.CanCancel);
         }
         Q<Label>("status").EnableInClassList("connected",busy);
-        Q<Button>("people").text="People "+Core.Peers.Count;
+        Q<Button>("people").text="People "+PavXPresence.Count;
         for(int i=0;i<pages.Length;i++)
         {
             Q<Button>(pages[i]).EnableInClassList("active",tab==(Tab)i);

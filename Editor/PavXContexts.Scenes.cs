@@ -321,7 +321,17 @@ internal static partial class PavXContexts
         {
             try
             {
-                if(m.Op=="seedScene")InstallScene(r,null);
+                if(m.Op=="seedScene")
+                {
+                    if(PavXMigration.Retained(r.title,out var working))
+                    {
+                        r.scene=working;
+                        PavXRecovery.UseScene(working);
+                        PavXHierarchyManager.RefreshCache();
+                        wantedScene="";
+                    }
+                    else InstallScene(r,null);
+                }
                 if(!r.loaded || PavXGuard.GuestsReadOnly)throw new IOException("No writable scene");
                 using var snapshot=PackScene(r.scene);
                 StreamScene(peer,r,snapshot,m.Text);

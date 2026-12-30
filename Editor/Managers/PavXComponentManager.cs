@@ -53,7 +53,7 @@ internal static void SendChanges(UndoPropertyModification[] modifications)
             if (value == null) continue;
             PavXNetworkCore.SendMessage(new ComponentUpdateMessage {
                 ObjectId = GlobalIdManager.GetId(comp.gameObject, PavXNetworkCore.LocalUser.Nick),
-                ComponentType = comp.GetType().AssemblyQualifiedName, Slot = SlotOf(comp),
+                ComponentType = comp.GetType().AssemblyQualifiedName, Slot = PavXSerialization.SlotOf(comp),
                 PropertyPath = field.propertyPath,
                 Value = value
             });
@@ -64,9 +64,6 @@ internal static void SendChanges(UndoPropertyModification[] modifications)
     foreach (var obj in statesToSync) PavXHierarchyManager.SyncState(obj);
 }
 
-private static int SlotOf(Component comp) =>
-        System.Array.IndexOf(comp.gameObject.GetComponents(comp.GetType()), comp);
-
     public static void SyncAllComponents(GameObject go, LiteNetLib.NetPeer targetPeer = null, bool structureOnly = false, bool valuesOnly = false, HashSet<EntityId> existing = null)
 {
     string objId = GlobalIdManager.GetId(go, PavXNetworkCore.LocalUser.Nick);
@@ -76,7 +73,7 @@ private static int SlotOf(Component comp) =>
         var add = new ComponentActionMessage
             {
                 ObjectId = objId, ComponentType = comp.GetType().AssemblyQualifiedName,
-                Slot = SlotOf(comp), Action = ComponentActionMessage.ComponentAction.Add
+                Slot = PavXSerialization.SlotOf(comp), Action = ComponentActionMessage.ComponentAction.Add
             };
             if (!valuesOnly)
             {
@@ -132,57 +129,10 @@ private static int SlotOf(Component comp) =>
         string id = GlobalIdManager.GetId(go, PavXNetworkCore.LocalUser.Nick);
         PavXNetworkCore.SendMessage(new ComponentActionMessage {
             ObjectId = id,
-            ComponentType = comp.GetType().AssemblyQualifiedName, Slot = SlotOf(comp),
+            ComponentType = comp.GetType().AssemblyQualifiedName, Slot = PavXSerialization.SlotOf(comp),
             Action = ComponentActionMessage.ComponentAction.Add
         });
     }
-    public static string GetValueAsString(SerializedProperty p)
-    {
-        if (PavXFieldTree.Group(p))
-        {
-            try { return PavXFieldTree.Pack(p); }
-            catch (System.Exception e)
-            {
-                PavXLogManager.Log($"[FIELD] Skipped {p.propertyPath}. {e.Message}", NetLogType.Warning);
-                return null;
-            }
-        }
-        var inv = System.Globalization.CultureInfo.InvariantCulture;
-        switch (p.propertyType)
-        {
-            case SerializedPropertyType.RenderingLayerMask: return p.uintValue.ToString(inv);
-            case SerializedPropertyType.Integer: return p.longValue.ToString(inv);
-            case SerializedPropertyType.ArraySize:
-            case SerializedPropertyType.Character:
-            case SerializedPropertyType.LayerMask:
-            case SerializedPropertyType.Enum: return p.intValue.ToString(inv);
-            case SerializedPropertyType.Float: return p.doubleValue.ToString("R", inv);
-            case SerializedPropertyType.Boolean: return p.boolValue ? "1" : "0";
-            case SerializedPropertyType.String: return p.stringValue ?? "";
-            case SerializedPropertyType.Hash128: return p.hash128Value.ToString();
-            case SerializedPropertyType.ObjectReference:
-                var obj = p.objectReferenceValue;
-                if (!obj) return p.objectReferenceEntityIdValue == default ? "" : null;
-                if (EditorUtility.IsPersistent(obj)) return GlobalObjectId.GetGlobalObjectIdSlow(obj).ToString();
-                if (obj is GameObject go && go.scene.IsValid()) return "go:" + GlobalIdManager.GetId(go, PavXNetworkCore.LocalUser.Nick);
-                if (obj is Component c && c.gameObject.scene.IsValid())
-                    return "comp:" + GlobalIdManager.GetId(c.gameObject, PavXNetworkCore.LocalUser.Nick) + "|" + SlotOf(c) + "|" + c.GetType().AssemblyQualifiedName;
-                return null;
-            case SerializedPropertyType.Color: return PavXPropertyMapper.Pack(p.colorValue);
-            case SerializedPropertyType.AnimationCurve: return PavXPropertyMapper.Pack(p.animationCurveValue);
-            case SerializedPropertyType.Gradient: return PavXPropertyMapper.ReadGradient(p);
-            case SerializedPropertyType.Vector2: return PavXPropertyMapper.Pack(p.vector2Value);
-            case SerializedPropertyType.Vector3: return PavXPropertyMapper.Pack(p.vector3Value);
-            case SerializedPropertyType.Vector4: return PavXPropertyMapper.Pack(p.vector4Value);
-            case SerializedPropertyType.Quaternion: return PavXPropertyMapper.Pack(p.quaternionValue);
-            case SerializedPropertyType.Rect: return PavXPropertyMapper.Pack(p.rectValue);
-            case SerializedPropertyType.Bounds: return PavXPropertyMapper.Pack(p.boundsValue);
-            case SerializedPropertyType.Vector2Int: return PavXPropertyMapper.Pack(p.vector2IntValue);
-            case SerializedPropertyType.Vector3Int: return PavXPropertyMapper.Pack(p.vector3IntValue);
-            case SerializedPropertyType.RectInt: return PavXPropertyMapper.Pack(p.rectIntValue);
-            case SerializedPropertyType.BoundsInt: return PavXPropertyMapper.Pack(p.boundsIntValue);
-            default: return null;
-        }
-    }
+    public static string GetValueAsString(SerializedProperty p) => PavXSerialization.Read(p);
 }
 #endif

@@ -92,7 +92,7 @@ internal static class TerrainPair
                 stage=1;
             }
             if(!Core.Ready || Core.Peers.Count==0)return;
-            var t=UnityEngine.Object.FindFirstObjectByType<Terrain>();
+            var t=UnityEngine.Object.FindAnyObjectByType<Terrain>();
             if(!t || !t.terrainData || !PavXTerrain.Ready(GlobalIdManager.GetId(t.gameObject,"probe")))return;
             d=t.terrainData;
             bool Is(int x,float f)=>Math.Abs(d.GetHeights(x,x,1,1)[0,0]-f)<.001f;

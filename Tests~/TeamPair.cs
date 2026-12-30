@@ -207,7 +207,7 @@ public static class TeamPair
             }
             if(!File.Exists(dir+"done"))return;
             Core.Stop();
-            if(UnityEngine.Object.FindObjectsByType<PavXIdentity>(FindObjectsSortMode.None).Length!=0)throw new Exception("Identity persisted");
+            if(UnityEngine.Object.FindObjectsByType<PavXIdentity>().Length!=0)throw new Exception("Identity persisted");
             string row=PavXTeam.ReadHistory().First(s=>s.Contains("\t"+A+"\t"));
             PavXTeam.Restore(A,row.Split('\t')[3]);
             if(File.ReadAllText(A)!="one")throw new Exception("Restore failed");
